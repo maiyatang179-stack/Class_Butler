@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "event_id": "6fd69211-64c0-4eed-960c-0ad91dea1aa1",
+  "bot_key": "campus_bot",
+  "source_message_id": "msg_381",
+  "occurred_at": "2026-11-23T09:05:00+08:00",
+  "chat_type": "group",
+  "conversation_key": "room_a",
+  "sender_key": "teacher_03",
+  "mentioned_bot": true,
+  "text": "第二组周四18点前交实训报告，提前两小时提醒。"
+}

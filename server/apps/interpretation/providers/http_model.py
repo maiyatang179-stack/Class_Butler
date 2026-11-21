@@ -1,0 +1,89 @@
+"""HTTP 模型适配器：调用供应商 HTTPS API，严格校验，故障统一降级草稿。
+
+API Key 只在服务器环境变量；提供商支持结构化输出时传 JSON Schema，
+否则解析 JSON 后同样严格校验。显式超时上限，超时即放弃不重试放大延迟。
+"""
+
+import json
+from functools import lru_cache
+from pathlib import Path
+
+import httpx
+from django.conf import settings
+from pydantic import ValidationError
+
+from apps.interpretation.providers.base import ModelProvider
+from apps.interpretation.schemas import (
+    ExtractRequest,
+    ExtractResult,
+    degraded_result,
+    validate_result,
+)
+
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "extract_zh_v1.txt"
+
+
+def load_prompt() -> str:
+    return PROMPT_PATH.read_text(encoding="utf-8")
+
+
+class HttpModelProvider(ModelProvider):
+    def __init__(self, base_url: str, model: str, api_key: str, timeout: float, prompt: str | None = None):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key = api_key
+        self.timeout = timeout
+        self.prompt = prompt or load_prompt()
+
+    def extract(self, request: ExtractRequest) -> ExtractResult:
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": self.prompt},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "text": request.text,
+                            "sent_at": request.sent_at.isoformat(),
+                            "timezone": request.timezone,
+                            "known_groups": request.known_groups,
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
+            ],
+            "response_format": {"type": "json_object"},
+        }
+        try:
+            response = httpx.post(
+                f"{self.base_url}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            data = json.loads(content)
+            result = ExtractResult.model_validate(data)
+            return validate_result(request, result)
+        except httpx.HTTPError:
+            return degraded_result("模型服务不可用或超时")
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            return degraded_result(f"模型响应格式异常：{type(e).__name__}")
+        except (ValidationError, ValueError) as e:
+            return degraded_result(f"模型输出未通过校验：{e}")
+
+
+@lru_cache(maxsize=1)
+def get_provider() -> ModelProvider:
+    if settings.MODEL_BASE_URL and settings.MODEL_NAME and settings.MODEL_API_KEY:
+        return HttpModelProvider(
+            base_url=settings.MODEL_BASE_URL,
+            model=settings.MODEL_NAME,
+            api_key=settings.MODEL_API_KEY,
+            timeout=settings.MODEL_TIMEOUT_SECONDS,
+        )
+    from apps.interpretation.providers.base import DeterministicFallbackProvider
+
+    return DeterministicFallbackProvider()

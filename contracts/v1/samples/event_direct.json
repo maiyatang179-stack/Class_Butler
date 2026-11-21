@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "event_id": "9a1a4d1e-2f2e-4a5e-9db0-6f0b1f8a2c22",
+  "bot_key": "campus_bot",
+  "source_message_id": "msg_402",
+  "occurred_at": "2026-11-23T10:12:00+08:00",
+  "chat_type": "direct",
+  "conversation_key": "contact_07",
+  "sender_key": "contact_07",
+  "mentioned_bot": false,
+  "text": "WL-017 完成"
+}

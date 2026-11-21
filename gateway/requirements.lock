@@ -1,0 +1,2 @@
+# gateway 独立环境：依赖树无 Django
+httpx==0.28.1

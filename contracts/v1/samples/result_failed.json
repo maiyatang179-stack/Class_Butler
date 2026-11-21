@@ -1,0 +1,8 @@
+{
+  "command_id": "8f2f0d1a-1111-4f8e-9db0-6f0b1f8a2c33",
+  "lease_token": "example_lease",
+  "status": "failed",
+  "executed_at": "2026-11-26T15:30:02+08:00",
+  "provider_message_id": null,
+  "error_code": "CONTACT_NOT_FRIEND"
+}

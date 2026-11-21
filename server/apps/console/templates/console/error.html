@@ -1,0 +1,6 @@
+{% extends "console/base.html" %}
+{% block title %}操作失败{% endblock %}
+{% block content %}
+<div class="error-box">{{ message }}</div>
+<p><a class="btn btn-light" href="javascript:history.back()">返回</a></p>
+{% endblock %}

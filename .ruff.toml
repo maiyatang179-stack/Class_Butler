@@ -1,0 +1,9 @@
+target-version = "py312"
+line-length = 110
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["B008", "E501"]
+
+[lint.isort]
+known-first-party = ["apps", "config"]

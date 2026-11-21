@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "command_id": "3cd76509-43af-450b-824e-fa5f28966f59",
+  "lease_token": "example_lease",
+  "action": "send_text",
+  "kind": "initial",
+  "target": {"type": "direct", "key": "contact_07"},
+  "notice_code": "WL-017",
+  "revision": 1,
+  "expires_at": "2026-11-26T18:00:00+08:00",
+  "text": "【物流一班｜WL-017】请在11月26日18:00前提交实训报告。回复 WL-017 收到 或 WL-017 完成。"
+}

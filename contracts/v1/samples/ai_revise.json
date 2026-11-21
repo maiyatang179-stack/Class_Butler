@@ -1,0 +1,8 @@
+{
+  "intent": "revise",
+  "target_hint": "实训报告",
+  "changes": {
+    "due_at": "2026-11-27T18:00:00+08:00"
+  },
+  "questions": []
+}

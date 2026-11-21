@@ -1,0 +1,14 @@
+[project]
+name = "class-gateway"
+version = "0.1.0"
+description = "班务助手 Windows 接入进程：翻译微信事件、执行发送与报告结果（不依赖 Django）"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+python_files = ["test_*.py"]
+testpaths = ["tests"]
+addopts = "-q"

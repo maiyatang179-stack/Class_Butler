@@ -1,0 +1,33 @@
+{% extends "console/base.html" %}
+{% block title %}班级概览 - 班务助手{% endblock %}
+{% block content %}
+<h1>多班概览</h1>
+<div class="grid">
+{% for s in summaries %}
+  <div class="card">
+    <h3><a href="{% url 'console-roster' s.classroom.id %}">{{ s.classroom.name }}</a>
+      <span class="muted">（{{ s.classroom.short_prefix }}）</span></h3>
+    <p>
+      {% for conn in s.connections %}
+        <span class="tag {% if conn.status == '正常' %}tag-ok{% elif conn.status == '连接待检查' %}tag-warn{% else %}tag-bad{% endif %}">{{ conn.status }}</span>
+        {% if conn.adapter_mode == 'fake' %}<span class="tag tag-warn">模拟</span>{% endif %}
+      {% empty %}
+        <span class="tag tag-bad">未绑定群</span>
+      {% endfor %}
+    </p>
+    <table>
+      <tr><th>队列积压</th><td>{{ s.backlog }}</td></tr>
+      <tr><th>待处理异常</th><td><a href="{% url 'console-exceptions' s.classroom.id %}">{{ s.open_issues }}</a></td></tr>
+      <tr><th>最近群消息</th><td>{{ s.last_group_event|default:"—" }}</td></tr>
+      <tr><th>最近成功私信</th><td>{{ s.last_dm|default:"—" }}</td></tr>
+    </table>
+    <p style="margin-top:8px">
+      <a class="btn btn-light" href="{% url 'console-notices' s.classroom.id %}">通知列表</a>
+      <a class="btn btn-light" href="{% url 'console-roster' s.classroom.id %}">班级与名册</a>
+    </p>
+  </div>
+{% empty %}
+  <div class="card">您还没有被授权管理任何班级，请联系系统管理员。</div>
+{% endfor %}
+</div>
+{% endblock %}

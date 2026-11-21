@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contracts/v1/send_text_command.schema.json",
+  "title": "SendTextCommand",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "command_id", "lease_token", "action", "kind", "target", "text"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "command_id": {"type": "string", "format": "uuid"},
+    "lease_token": {"type": "string", "minLength": 1},
+    "action": {"const": "send_text"},
+    "kind": {"enum": ["initial", "reminder", "change", "ack", "clarify"]},
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "key"],
+      "properties": {
+        "type": {"enum": ["direct", "group"]},
+        "key": {"type": "string", "minLength": 1}
+      }
+    },
+    "notice_code": {"type": ["string", "null"]},
+    "revision": {"type": ["integer", "null"], "minimum": 1},
+    "expires_at": {"type": ["string", "null"], "format": "date-time"},
+    "text": {"type": "string"}
+  }
+}

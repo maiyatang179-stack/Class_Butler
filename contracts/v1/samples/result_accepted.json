@@ -1,0 +1,8 @@
+{
+  "command_id": "3cd76509-43af-450b-824e-fa5f28966f59",
+  "lease_token": "example_lease",
+  "status": "accepted",
+  "executed_at": "2026-11-23T09:05:04+08:00",
+  "provider_message_id": null,
+  "error_code": null
+}

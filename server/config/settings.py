@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+from dotenv import dotenv_values
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -73,6 +75,7 @@ TEMPLATES = [
         "OPTIONS": {
             "context_processors": [
                 "django.template.context_processors.request",
+                "apps.console.context.workspace",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
             ],
@@ -95,16 +98,30 @@ STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "apps" / "console" / "static"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+LOGIN_URL = "/"
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "0") == "1"
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 CSRF_FAILURE_VIEW = "apps.console.views.csrf_failure"
 
-MODEL_BASE_URL = os.environ.get("MODEL_BASE_URL", "")
-MODEL_NAME = os.environ.get("MODEL_NAME", "")
-MODEL_API_KEY = os.environ.get("MODEL_API_KEY", "")
-MODEL_TIMEOUT_SECONDS = float(os.environ.get("MODEL_TIMEOUT_SECONDS", "20"))
+# Web 与 worker 使用同一个本机配置。部署时显式环境变量优先。
+_model_file = dotenv_values(BASE_DIR / ".env", interpolate=False)
+
+
+def _model_setting(key, default=""):
+    return os.environ.get(key, _model_file.get(key) or default)
+
+
+MODEL_BASE_URL = _model_setting("MODEL_BASE_URL")
+MODEL_NAME = _model_setting("MODEL_NAME")
+MODEL_API_KEY = _model_setting("MODEL_API_KEY")
+MODEL_JSON_SCHEMA = _model_setting("MODEL_JSON_SCHEMA", "0") == "1"
+MODEL_TIMEOUT_SECONDS = float(_model_setting("MODEL_TIMEOUT_SECONDS", "20"))
 
 GATEWAY_LEASE_SECONDS = int(os.environ.get("GATEWAY_LEASE_SECONDS", "60"))
 HEARTBEAT_STALE_SECONDS = int(os.environ.get("HEARTBEAT_STALE_SECONDS", "45"))
 REPLY_CHOICE_TTL_SECONDS = int(os.environ.get("REPLY_CHOICE_TTL_SECONDS", "600"))
+
+WEB_PUSH_PUBLIC_KEY = _model_setting("WEB_PUSH_PUBLIC_KEY")
+WEB_PUSH_PRIVATE_KEY = _model_setting("WEB_PUSH_PRIVATE_KEY")
+WEB_PUSH_SUBJECT = _model_setting("WEB_PUSH_SUBJECT", "mailto:admin@localhost.localdomain")

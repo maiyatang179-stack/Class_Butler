@@ -2,7 +2,6 @@ import uuid
 
 from django.db import models
 
-from apps.delivery.models import InboxEvent
 from apps.roster.models import Classroom, Student
 
 
@@ -24,7 +23,7 @@ class Notice(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
     current_revision = models.IntegerField(default=0)
     created_by = models.CharField(max_length=128, blank=True)
-    source_event = models.ForeignKey(InboxEvent, on_delete=models.PROTECT, null=True, blank=True)
+    source_event = models.ForeignKey("delivery.InboxEvent", on_delete=models.PROTECT, null=True, blank=True)
     pending_questions = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -42,6 +41,7 @@ class NoticeRevision(models.Model):
     due_at = models.DateTimeField(null=True, blank=True)
     remind_at = models.DateTimeField(null=True, blank=True)
     revision_reason = models.CharField(max_length=255, blank=True)
+    group_plan = models.ForeignKey("roster.GroupPlan", null=True, blank=True, on_delete=models.PROTECT)
     audience_snapshot = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -59,6 +59,7 @@ class Assignment(models.Model):
     notice = models.ForeignKey(Notice, on_delete=models.PROTECT)
     student = models.ForeignKey(Student, on_delete=models.PROTECT)
     classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)
+    nudged_at = models.DateTimeField(null=True, blank=True)
     target_group_at_publish = models.CharField(max_length=64, blank=True)
     ack_at = models.DateTimeField(null=True, blank=True)
     done_at = models.DateTimeField(null=True, blank=True)

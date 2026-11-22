@@ -1,0 +1,37 @@
+{% extends "console/chat_shell.html" %}{% block pane %}<section class="task-pane"><div class="thread-head"><h2>我的待办</h2></div><div class="task-scroll">
+{% if push_key %}
+<div class="actions"><button class="btn btn-light" id="enable">启用设备提醒</button><button class="btn btn-light" id="disable">关闭设备提醒</button><span role="status" id="push-state"></span></div>
+<form hidden id="push-token">{% csrf_token %}</form>
+<script>
+async function devicePush(enable){
+ const status=document.getElementById('push-state');
+ try {
+  if(!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window)) throw Error('当前浏览器或访问地址不支持设备提醒');
+  if(enable && await Notification.requestPermission()!=='granted') throw Error('浏览器未授予通知权限');
+  await navigator.serviceWorker.register('/service-worker.js');
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(enable && !sub){
+   const raw='{{ push_key|escapejs }}'.replace(/-/g,'+').replace(/_/g,'/');
+   sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob(raw),c=>c.charCodeAt(0))});
+  }
+  const r=await fetch('/tasks/push/',{method:'POST',headers:{'X-CSRFToken':document.querySelector('#push-token input').value,'Content-Type':'application/json'},body:JSON.stringify(enable?sub:{disable:true})});
+  if(!r.ok || r.redirected) throw Error('订阅保存失败，请刷新后重试');
+  if(!enable && sub) await sub.unsubscribe();
+  status.textContent=enable?'本设备已开启提醒':'本设备已关闭提醒';
+ } catch(e){status.textContent=e.message;}
+}
+document.getElementById('enable').onclick=()=>devicePush(true);
+document.getElementById('disable').onclick=()=>devicePush(false);
+</script>{% endif %}
+<nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="?view=done">已完成</a></nav>
+{% for a in rows %}<article class="card notice"><span class="muted">{{ a.classroom.name }} · {{ a.notice.short_code }}</span>
+<h2>{{ a.title }}</h2><p>截止 {{ a.due|date:"m月d日 H:i" }}　
+{% if a.done_at %}已完成{% elif a.due < now %}<b>已逾期</b>{% elif a.nudged_at or a.reminder and a.reminder <= now %}<b>待办提醒</b>{% elif a.ack_at %}已收到{% else %}待确认{% endif %}</p>
+<div class="actions">{% if not a.done_at %}{% include "console/receipt.html" with task=a %}{% endif %}
+{% if a.notice.chatmessage %}<a href="{% url 'class-chat' a.classroom_id %}?at={{ a.notice.chatmessage.pk }}#m{{ a.notice.chatmessage.pk }}">查看群内通知</a>{% endif %}</div></article>
+{% empty %}<div class="card">{% if completed %}还没有已完成的事项。{% else %}目前没有待处理的事项。{% endif %}</div>{% endfor %}
+<script>
+setTimeout(()=>{ if(!document.hidden && !document.querySelector('button:focus')) location.reload(); },60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) location.reload()});
+</script></div></section>{% endblock %}

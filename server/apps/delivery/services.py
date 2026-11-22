@@ -71,7 +71,7 @@ def claim_jobs(bot, lease_token: str, batch_size: int) -> tuple[list, list]:
 
     with transaction.atomic():
         jobs = list(
-            _locked(OutboundJob.objects.filter(state=OutboundJob.STATE_QUEUED, run_at__lte=now))
+            _locked(OutboundJob.objects.filter(bot=bot, state=OutboundJob.STATE_QUEUED, run_at__lte=now))
             .order_by("run_at")[:batch_size]
         )
         commands, skipped = [], []
@@ -148,7 +148,7 @@ class LeaseError(Exception):
 def apply_result(bot, command_id, result: dict) -> dict:
     """结果回报：幂等、冲突审计、退避重试、补联与 unknown 判定。"""
     with transaction.atomic():
-        job = OutboundJob.objects.select_for_update().get(pk=command_id)
+        job = OutboundJob.objects.select_for_update().get(pk=command_id, bot=bot)
         status = result["status"]
         error_code = result.get("error_code")
 

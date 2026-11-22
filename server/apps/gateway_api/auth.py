@@ -15,13 +15,13 @@ def hash_token(token: str) -> str:
 
 def authenticate(request):
     """机器令牌鉴权：每实例独立、可撤销轮换（token_hash 校验）。"""
-    from apps.roster.models import BotAccount
+    from apps.workflows.gateway_entry import find_gateway_bot
 
     header = request.headers.get("Authorization", "")
     token = header[7:].strip() if header.startswith("Bearer ") else ""
     if not token:
         raise ApiError(401, "TOKEN_INVALID", "缺少机器令牌")
-    bot = BotAccount.objects.filter(token_hash=hash_token(token)).first()
+    bot = find_gateway_bot(hash_token(token))
     if bot is None:
         raise ApiError(401, "TOKEN_INVALID", "机器令牌无效或已撤销")
     return bot

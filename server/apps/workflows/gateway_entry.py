@@ -45,6 +45,7 @@ def handle_heartbeat(bot: BotAccount, fingerprint: str, instance_id: str, epoch:
     session.lease_until = now + timedelta(seconds=settings.GATEWAY_LEASE_SECONDS)
     session.save()
     return {
+        "rooms": list(RoomBinding.objects.filter(bot=bot, active=True).values_list("room_key", flat=True)),
         "server_time": now.isoformat(),
         "lease_until": session.lease_until.isoformat(),
         "lease_token": session.lease_token,
@@ -54,12 +55,16 @@ def handle_heartbeat(bot: BotAccount, fingerprint: str, instance_id: str, epoch:
 
 
 def accept_event(bot: BotAccount, payload: dict) -> tuple[int, dict]:
-    existing = InboxEvent.objects.filter(
+    existing, created = InboxEvent.objects.get_or_create(
         bot=bot,
         conversation_key=payload["conversation_key"],
         source_message_id=payload["source_message_id"],
-    ).first()
-    if existing is not None:
+        defaults={
+            "sender_key": payload["sender_key"], "chat_type": payload["chat_type"],
+            "mentioned_bot": payload["mentioned_bot"], "text": payload["text"], "payload": payload,
+        },
+    )
+    if not created:
         same = existing.text == payload["text"] and existing.sender_key == payload["sender_key"]
         if not same:
             Issue.objects.get_or_create(
@@ -72,17 +77,7 @@ def accept_event(bot: BotAccount, payload: dict) -> tuple[int, dict]:
             )
             return 200, {"event_id": str(existing.id), "status": existing.status, "conflict": True}
         return 200, {"event_id": str(existing.id), "status": existing.status}
-    event = InboxEvent.objects.create(
-        bot=bot,
-        source_message_id=payload["source_message_id"],
-        conversation_key=payload["conversation_key"],
-        sender_key=payload["sender_key"],
-        chat_type=payload["chat_type"],
-        mentioned_bot=payload["mentioned_bot"],
-        text=payload["text"],
-        payload=payload,
-    )
-    return 202, {"event_id": str(event.id), "status": event.status}
+    return 202, {"event_id": str(existing.id), "status": existing.status}
 
 
 def accept_roster_snapshot(bot: BotAccount, room_key: str, members: list[dict]) -> dict:
@@ -105,20 +100,20 @@ def accept_roster_snapshot(bot: BotAccount, room_key: str, members: list[dict]) 
             kind=Issue.KIND_MATCH_CONFLICT,
             bot=bot,
             notice_code="",
-            defaults={
-                "detail": f"两名群名片声称同学号 {c['student_no']}（{c['name']}），转人工复核",
-                "classroom_id": binding.classroom_id,
-            },
+            classroom_id=binding.classroom_id,
+            detail=f"两名群名片声称同学号 {c['student_no']}（{c['name']}），转人工复核",
         )
     for nf in result["no_friend"]:
         Issue.objects.get_or_create(
             kind=Issue.KIND_NO_FRIEND,
             bot=bot,
-            defaults={
-                "detail": f"学生 {nf['name']}（{nf['student_no']}）尚未添加好友，计入应收数",
-                "classroom_id": binding.classroom_id,
-            },
+            classroom_id=binding.classroom_id,
+            detail=f"学生 {nf['name']}（{nf['student_no']}）尚未添加好友，计入应收数",
         )
     result["classroom_id"] = str(binding.classroom_id)
     result["classroom_name"] = binding.classroom.name
     return result
+
+
+def find_gateway_bot(token_hash):
+    return BotAccount.objects.filter(token_hash=token_hash).first()

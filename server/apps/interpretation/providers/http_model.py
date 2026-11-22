@@ -5,7 +5,6 @@ API Key 只在服务器环境变量；提供商支持结构化输出时传 JSON 
 """
 
 import json
-from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -28,11 +27,12 @@ def load_prompt() -> str:
 
 
 class HttpModelProvider(ModelProvider):
-    def __init__(self, base_url: str, model: str, api_key: str, timeout: float, prompt: str | None = None):
+    def __init__(self, base_url: str, model: str, api_key: str, timeout: float, prompt: str | None = None, structured=None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
+        self.structured = settings.MODEL_JSON_SCHEMA if structured is None else structured
         self.prompt = prompt or load_prompt()
 
     def extract(self, request: ExtractRequest) -> ExtractResult:
@@ -55,6 +55,11 @@ class HttpModelProvider(ModelProvider):
             ],
             "response_format": {"type": "json_object"},
         }
+        if self.structured:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "notice", "schema": ExtractResult.model_json_schema()},
+            }
         try:
             response = httpx.post(
                 f"{self.base_url}/chat/completions",
@@ -66,24 +71,25 @@ class HttpModelProvider(ModelProvider):
             content = response.json()["choices"][0]["message"]["content"]
             data = json.loads(content)
             result = ExtractResult.model_validate(data)
-            return validate_result(request, result)
+            result = validate_result(request, result)
+            result._verified_model = self.model
+            return result
         except httpx.HTTPError:
             return degraded_result("模型服务不可用或超时")
-        except (json.JSONDecodeError, KeyError, TypeError) as e:
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
             return degraded_result(f"模型响应格式异常：{type(e).__name__}")
         except (ValidationError, ValueError) as e:
             return degraded_result(f"模型输出未通过校验：{e}")
 
 
-@lru_cache(maxsize=1)
 def get_provider() -> ModelProvider:
-    if settings.MODEL_BASE_URL and settings.MODEL_NAME and settings.MODEL_API_KEY:
-        return HttpModelProvider(
-            base_url=settings.MODEL_BASE_URL,
-            model=settings.MODEL_NAME,
-            api_key=settings.MODEL_API_KEY,
-            timeout=settings.MODEL_TIMEOUT_SECONDS,
-        )
+    from apps.interpretation.configuration import active_configuration
+    base, model, key, timeout, structured = active_configuration()
+    if base and model and key:
+        return HttpModelProvider(base, model, key, timeout, structured=structured)
     from apps.interpretation.providers.base import DeterministicFallbackProvider
-
     return DeterministicFallbackProvider()
+
+
+# Compatibility with existing test fixtures, configuration is read for every request.
+get_provider.cache_clear = lambda: None

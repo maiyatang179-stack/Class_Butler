@@ -145,3 +145,38 @@ class TestStaleLeaseSweep:
         job = OutboundJob.objects.get(pk=command["command_id"])
         assert job.state == "unknown"
         assert Issue.objects.filter(kind=Issue.KIND_UNKNOWN_RESULT, command_id=job.id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgres_concurrent_claims_are_disjoint():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import connection, connections
+    from django.utils import timezone
+
+    from apps.delivery.models import GatewaySession, OutboundJob
+    from apps.delivery.services import claim_jobs
+    from apps.roster.models import BotAccount
+
+    if connection.vendor != "postgresql":
+        pytest.skip("需要 PostgreSQL 行锁")
+    bot = BotAccount.objects.create(bot_key="parallel")
+    GatewaySession.objects.create(bot=bot, instance_id="gw", epoch=1, lease_token="lease")
+    for index in range(10):
+        OutboundJob.objects.create(bot=bot, dedupe_key=str(index), kind="ack", run_at=timezone.now(),
+                                   target_type="direct", target_key="test", text="test")
+    barrier = Barrier(2, timeout=10)
+
+    def claim():
+        try:
+            barrier.wait()
+            commands, _ = claim_jobs(bot, "lease", 5)
+            return {item["command_id"] for item in commands}
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [future.result() for future in [pool.submit(claim), pool.submit(claim)]]
+    assert len(first) == len(second) == 5
+    assert first.isdisjoint(second)

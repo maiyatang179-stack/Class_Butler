@@ -1,14 +1,17 @@
 """入站事件分发：锁定事件行，按 chat_type 分发，业务成功与 applied 同事务提交。"""
 
+import logging
 import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.delivery.models import InboxEvent
-from apps.roster.models import ClassRole, Membership, RoomBinding
+from apps.roster.models import ClassRole, GroupPlan, Membership, RoomBinding
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
 
 WEEKDAY_NAMES = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4, "周六": 5, "周日": 6, "周天": 6}
@@ -28,6 +31,9 @@ CN_DIGITS = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 
 
 
 def known_groups(classroom) -> list[str]:
+    plan = GroupPlan.objects.filter(classroom=classroom, active=True).first()
+    if plan:
+        return plan.names
     return list(
         Membership.objects.filter(classroom=classroom, active=True)
         .exclude(group_key="")
@@ -90,44 +96,54 @@ def parse_command(text: str, occurred_at: datetime, classroom) -> PublishItem | 
     )
 
 
-def process_pending_events(limit: int = 50) -> list:
-    events = list(
-        InboxEvent.objects.filter(status=InboxEvent.STATUS_RECEIVED).order_by("received_at")[:limit]
+def _claimable(now):
+    timeout = max(120, int(settings.MODEL_TIMEOUT_SECONDS * 3))
+    stale = Q(processing_started_at__isnull=True) | Q(
+        processing_started_at__lte=now - timedelta(seconds=timeout)
     )
-    results = []
-    for event in events:
-        try:
-            results.append(process_event(event))
-        except Exception:
-            results.append(InboxEvent.STATUS_PROCESSING)
-    return results
+    return Q(status=InboxEvent.STATUS_RECEIVED) | (Q(status=InboxEvent.STATUS_PROCESSING) & stale)
+
+
+def process_pending_events(limit: int = 50) -> list:
+    events = list(InboxEvent.objects.filter(_claimable(timezone.now())).order_by("received_at")[:limit])
+    return [process_event(event) for event in events]
 
 
 def process_event(event: InboxEvent) -> str:
-    """先独立提交 processing 标记；模型调用放事务外；业务成功与 applied 同一事务提交。"""
+    """在数据库事务外解析；过期的处理者不能提交新持有者的任务。"""
     with transaction.atomic():
         event = InboxEvent.objects.select_for_update().get(pk=event.pk)
-        if event.status not in (InboxEvent.STATUS_RECEIVED, InboxEvent.STATUS_PROCESSING):
+        now = timezone.now()
+        if not InboxEvent.objects.filter(_claimable(now), pk=event.pk).exists():
             return event.status
+        event.processing_attempt += 1
+        attempt = event.processing_attempt
+        event.processing_started_at = now
         event.status = InboxEvent.STATUS_PROCESSING
-        event.save(update_fields=["status"])
-
-    pre_parsed = None
-    if event.chat_type == "group":
-        pre_parsed = _maybe_ai_parse(event)
+        event.save(update_fields=["status", "processing_started_at", "processing_attempt"])
 
     try:
+        parsed = _maybe_ai_parse(event) if event.chat_type == "group" and event.mentioned_bot else None
         with transaction.atomic():
             event = InboxEvent.objects.select_for_update().get(pk=event.pk)
-            if event.status != InboxEvent.STATUS_PROCESSING:
+            if event.status != InboxEvent.STATUS_PROCESSING or event.processing_attempt != attempt:
                 return event.status
-            new_status = _dispatch(event, pre_parsed)
-            event.status = new_status
+            event.status = _dispatch(event, parsed)
+            if parsed is not None:
+                event.recognition = ("AI · " + parsed._verified_model)[:255] if parsed._verified_model else "待复核"
+            elif event.chat_type == "group" and event.status == InboxEvent.STATUS_APPLIED:
+                event.recognition = "规则"
             event.processed_at = timezone.now()
-            event.save(update_fields=["status", "processed_at"])
-            return new_status
+            event.save(update_fields=["status", "processed_at", "recognition"])
+            return event.status
     except Exception:
-        return InboxEvent.STATUS_PROCESSING
+        logging.getLogger(__name__).exception("入站事件处理失败 event=%s attempt=%s", event.pk, attempt)
+        if attempt >= 3:
+            InboxEvent.objects.filter(pk=event.pk, processing_attempt=attempt,
+                                      status=InboxEvent.STATUS_PROCESSING).update(
+                status=InboxEvent.STATUS_NEEDS_REVIEW, processed_at=timezone.now()
+            )
+        return InboxEvent.objects.values_list("status", flat=True).get(pk=event.pk)
 
 
 def _maybe_ai_parse(event: InboxEvent):

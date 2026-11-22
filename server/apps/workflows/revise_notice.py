@@ -67,6 +67,7 @@ def revise_notice(
             remind_at=new_remind_at,
             revision_reason=changes.get("reason", ""),
             audience_snapshot=latest.audience_snapshot,
+            group_plan=latest.group_plan,
         )
         notice.current_revision = new_revision_no
         notice.save(update_fields=["current_revision", "updated_at"])
@@ -82,7 +83,7 @@ def revise_notice(
             notice.classroom.name, notice.short_code, new_title, new_due, notice.classroom.timezone
         )
         for assignment in active_assignments:
-            if assignment.done_at is not None:
+            if bot is None or assignment.done_at is not None:
                 continue
             contact_key = _contact_key_for(bot, assignment.student)
             if not contact_key:

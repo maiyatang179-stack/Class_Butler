@@ -53,6 +53,7 @@ class RoomBinding(models.Model):
 
 
 class Student(models.Model):
+    web_user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="student_profile")
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     student_no = models.CharField(max_length=64, unique=True)
     name = models.CharField(max_length=128)
@@ -157,3 +158,26 @@ class AuditEvent(models.Model):
 
     def __str__(self):
         return f"{self.action}:{self.object_ref}"
+
+
+class GroupPlan(models.Model):
+    classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)
+    title = models.CharField(max_length=100)
+    mode = models.CharField(max_length=12, choices=[("self", "学生自选"), ("fixed", "指定分组")])
+    names = models.JSONField(default=list)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["classroom"], condition=models.Q(active=True),
+                                              name="one_active_group_plan")]
+
+
+class GroupChoice(models.Model):
+    plan = models.ForeignKey(GroupPlan, on_delete=models.PROTECT)
+    student = models.ForeignKey(Student, on_delete=models.PROTECT)
+    group_name = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["plan", "student"], name="one_choice_per_plan")]

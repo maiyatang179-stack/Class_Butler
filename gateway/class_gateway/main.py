@@ -1,5 +1,6 @@
 """启动、登录检查、心跳、事件泵、领单循环、优雅退出。"""
 
+import logging
 import os
 import signal
 import time
@@ -19,7 +20,7 @@ def build_adapter(config: GatewayConfig) -> Adapter:
     if config.adapter_mode == "wechatferry":
         from class_gateway.adapters.wechatferry import WechatFerryAdapter
 
-        return WechatFerryAdapter(bot_key=config.bot_key)
+        return WechatFerryAdapter.connect(config.bot_key)
     from class_gateway.adapters.fake import FakeAdapter
 
     fixtures = os.path.join(config.extra.get("fixtures_dir", ""), "events.jsonl")
@@ -40,6 +41,7 @@ class GatewayRunner:
         self.lease_token = ""
         self.paused = False
         self._stop = False
+        self.roster_synced = {}
 
     def stop(self, *_args) -> None:
         self._stop = True
@@ -66,7 +68,23 @@ class GatewayRunner:
             return False
         self.lease_token = body.get("lease_token", self.lease_token)
         self.paused = bool(body.get("paused", False))
+        if not self.paused and self.config.adapter_mode == "wechatferry":
+            self.sync_rosters(body.get("rooms", []))
         return True
+
+    def sync_rosters(self, rooms):
+        now = time.monotonic()
+        self.roster_synced = {k: t for k, t in self.roster_synced.items() if k in rooms}
+        for room in rooms:
+            if room in self.roster_synced and now - self.roster_synced[room] < 300:
+                continue
+            try:
+                members = self.adapter.list_room_members(room)
+                self.transport.report_roster_snapshot(self.config.bot_key, room, members)
+            except (ApiStatusError, TransportError, ValueError) as exc:
+                logging.getLogger(__name__).warning("群名册同步失败：%s", type(exc).__name__)
+                continue
+            self.roster_synced[room] = now
 
     # -- 事件泵 ---------------------------------------------------------------
     def tick_events(self) -> int:

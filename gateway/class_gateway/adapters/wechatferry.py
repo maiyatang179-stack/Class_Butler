@@ -6,94 +6,75 @@
 非官方个人号接入涉及账号受限风险，比赛演示请使用显式标注的模拟模式。
 """
 
+import re
 from datetime import UTC, datetime
+from queue import Empty
+from uuid import NAMESPACE_URL, uuid5
 
 from class_gateway.adapters.base import Adapter, AdapterEvent, LoginStatus, SendOutcome
 
-AT_MESSAGE_TYPE = 20037  # WeChatFerry：被 @ 的群消息类型；手打昵称与 @所有人 不属于该类型
-
-
-def ts_to_rfc3339(ts: int) -> str:
-    return datetime.fromtimestamp(ts, tz=UTC).isoformat()
-
-
-def translate_message(msg, bot_key: str) -> AdapterEvent | None:
-    """wcferry 消息模型 → AdapterEvent。
-
-    - 过滤自发消息（from_self）
-    - 群消息：chat_type=group，conversation_key=roomid
-    - 私聊：chat_type=direct，conversation_key=sender
-    - @ 检测语义：仅真实 @（AT 消息类型）置 mentioned_bot=True
-    - 返回 None 表示无关消息（无关群聊、非业务私聊由上层过滤）
-    """
-    if msg.from_self():
-        return None
-    is_group = bool(getattr(msg, "from_group", lambda: False)())
-    return AdapterEvent(
-        schema_version=1,
-        event_id=f"wcf-{msg.id}",
-        bot_key=bot_key,
-        source_message_id=str(msg.id),
-        occurred_at=ts_to_rfc3339(int(getattr(msg, "ts", 0) or 0)),
-        chat_type="group" if is_group else "direct",
-        conversation_key=msg.roomid if is_group else msg.sender,
-        sender_key=msg.sender,
-        mentioned_bot=(int(getattr(msg, "type", 0) or 0) == AT_MESSAGE_TYPE),
-        text=str(getattr(msg, "content", "") or ""),
-    )
-
-
-def translate_send_result(ret: int) -> SendOutcome:
-    """发送返回码 → 确定成功 / 确定失败 / 异常三态。"""
-    if ret == 0:
-        return SendOutcome(status="failed", error_code="SEND_REJECTED")
-    if ret > 0:
-        return SendOutcome(status="accepted", provider_message_id=str(ret))
-    raise RuntimeError(f"wcferry send returned {ret}")
-
 
 class WechatFerryAdapter(Adapter):
-    def __init__(self, bot_key: str, wcf=None):
+    def __init__(self, bot_key, wcf):
         super().__init__(bot_key=bot_key)
         self.wcf = wcf
+        self.self_id = ""
 
-    def poll_events(self) -> list[AdapterEvent]:
-        if self.wcf is None:
+    @classmethod
+    def connect(cls, bot_key):
+        try:
+            from wcferry import Wcf
+        except ImportError as exc:
+            raise RuntimeError("真实网关缺少 wcferry，请安装 gateway 的 wechat 可选依赖。") from exc
+        return cls(bot_key, Wcf(host="127.0.0.1", block=False))
+
+    def get_login_status(self):
+        self.self_id = self.wcf.get_self_wxid() if self.wcf.is_login() else ""
+        return LoginStatus(logged_in=bool(self.self_id), fingerprint=self.self_id)
+
+    def poll_events(self):
+        if not self.self_id:
             return []
+        if not self.wcf.is_receiving_msg() and not self.wcf.enable_receiving_msg():
+            raise RuntimeError("微信消息订阅失败")
         events = []
-        for msg in self.wcf.get_messages():
-            event = translate_message(msg, self.bot_key)
-            if event is not None:
-                events.append(event)
+        for _ in range(100):
+            try:
+                msg = self.wcf.get_msg(block=False)
+            except Empty:
+                break
+            if msg.from_self() or not msg.is_text():
+                continue
+            group = msg.from_group()
+            if group and not msg.is_at(self.self_id):
+                continue
+            key = msg.roomid if group else msg.sender
+            text = msg.content.strip()
+            if group:
+                text = re.sub(r"^@[^\u2005]+?\u2005\s*|^@\S+\s+", "", text, count=1)
+            events.append(AdapterEvent(
+                event_id=str(uuid5(NAMESPACE_URL, f"{self.self_id}/{key}/{msg.id}")),
+                bot_key=self.bot_key, source_message_id=str(msg.id),
+                occurred_at=datetime.fromtimestamp(msg.ts, UTC).isoformat(),
+                chat_type="group" if group else "direct", conversation_key=key,
+                sender_key=msg.sender, mentioned_bot=bool(group), text=text,
+            ))
         return events
 
-    def list_room_members(self, room_key: str) -> list[dict]:
-        if self.wcf is None:
-            return []
-        members = []
-        for contact in self.wcf.get_chatroom_members(room_key):
-            members.append(
-                {
-                    "contact_key": contact.get("wxid", ""),
-                    "nickname": contact.get("name", ""),
-                    "is_friend": contact.get("is_friend", False),
-                }
-            )
-        return members
+    def list_contacts(self):
+        return [contact["wxid"] for contact in self.wcf.get_friends()]
 
-    def list_contacts(self) -> list[str]:
-        if self.wcf is None:
-            return []
-        return [c.get("wxid", "") for c in self.wcf.get_contacts()]
+    def list_room_members(self, room_key):
+        if not re.fullmatch(r"[0-9]+@chatroom", room_key):
+            raise ValueError("群标识与微信普通群格式不匹配")
+        friends = set(self.list_contacts())
+        return [
+            {"contact_key": key, "nickname": nickname, "is_friend": key in friends}
+            for key, nickname in self.wcf.get_chatroom_members(room_key).items()
+        ]
 
-    def send_text(self, target_type: str, target_key: str, text: str) -> SendOutcome:
-        if self.wcf is None:
-            raise RuntimeError("wcferry 未初始化，须先通过真机能力试验")
-        ret = self.wcf.send_text(text, target_key)
-        return translate_send_result(ret)
-
-    def get_login_status(self) -> LoginStatus:
-        if self.wcf is None:
-            return LoginStatus(logged_in=False, fingerprint="")
-        info = self.wcf.get_user_info()
-        return LoginStatus(logged_in=True, fingerprint=str(info.get("wxid", "")))
+    def send_text(self, target_type, target_key, text):
+        status = self.wcf.send_text(text, target_key)
+        if status == 0:
+            return SendOutcome(status="accepted")
+        return SendOutcome(status="failed", error_code=f"WCF_SEND_{status}")

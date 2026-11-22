@@ -68,3 +68,20 @@ def test_gateway_dependency_tree_has_no_django():
     import class_gateway  # noqa: F401
 
     assert "django" not in sys.modules
+
+
+def test_heartbeat_rejects_login_page_and_missing_lease():
+    import httpx
+    import pytest
+    from class_gateway.transport import TransportError
+
+    for response in [httpx.Response(200, text="<html>登录</html>", headers={"Content-Type": "text/html"}), httpx.Response(302),
+                     httpx.Response(200, json={})]:
+        transport = make_transport()
+        transport.client.close()
+        transport.client = httpx.Client(base_url="http://localhost", transport=httpx.MockTransport(lambda _, current=response: current))
+        try:
+            with pytest.raises(TransportError):
+                transport.heartbeat("bot", "fingerprint", "instance", 1)
+        finally:
+            transport.close()

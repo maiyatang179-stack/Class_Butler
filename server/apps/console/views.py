@@ -1,19 +1,17 @@
 """班委网站视图：登录会话 + CSRF；每个读写操作均从授权班级范围查询，越权 404。"""
 
-import uuid
 
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from apps.console import selectors
 from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportForm
-from apps.notices.models import Assignment, Notice
 from apps.roster import services as roster_services
-from apps.roster.models import BotAccount, ClassRole, ContactBinding, Membership, RoomBinding
+from apps.roster.models import BotAccount, ClassRole, Membership, RoomBinding
+from apps.workflows import class_actions
 
 
 def _is_owner(user, classroom) -> bool:
@@ -31,6 +29,10 @@ def _can_publish(user, classroom) -> bool:
 
 
 def login_view(request):
+    from apps.console.campus import home
+
+    if request.user.is_authenticated:
+        return home(request.user)
     error = ""
     if request.method == "POST":
         user = authenticate(
@@ -40,7 +42,7 @@ def login_view(request):
         )
         if user is not None:
             login(request, user)
-            return redirect("console-overview")
+            return home(user)
         error = "用户名或密码不正确"
     return render(request, "console/login.html", {"error": error})
 
@@ -48,6 +50,9 @@ def login_view(request):
 @require_POST
 @login_required
 def logout_view(request):
+    from apps.console.models import PushDevice
+
+    PushDevice.objects.filter(user=request.user, pk=request.session.get("push_device")).delete()
     logout(request)
     return redirect("console-login")
 
@@ -55,19 +60,19 @@ def logout_view(request):
 @login_required
 def overview(request):
     classes = selectors.list_authorized_classes(request.user)
-    summaries = [selectors.class_summary(c) for c in classes]
-    return render(request, "console/overview.html", {"summaries": summaries})
+    from django.db.models import Count, Q
+
+    classes = classes.annotate(open_tasks=Count("assignment", filter=Q(
+        assignment__done_at__isnull=True, assignment__revoked_at__isnull=True, assignment__notice__status="active"
+    )))
+    return render(request, "console/overview.html", {"classes": classes})
 
 
 @login_required
 def roster_page(request, class_id):
     classroom = selectors.get_authorized_class(request.user, class_id)
     memberships = list(
-        Membership.objects.filter(classroom=classroom, active=True).select_related("student").order_by("student__student_no")
-    )
-    bindings = list(RoomBinding.objects.filter(classroom=classroom, active=True).select_related("bot"))
-    contacts = list(
-        ContactBinding.objects.filter(student__in=[m.student for m in memberships]).select_related("bot", "student")
+        Membership.objects.filter(classroom=classroom, active=True).select_related("student__web_user").order_by("student__student_no")
     )
     return render(
         request,
@@ -75,8 +80,6 @@ def roster_page(request, class_id):
         {
             "classroom": classroom,
             "memberships": memberships,
-            "bindings": bindings,
-            "contacts": contacts,
             "is_owner": _is_owner(request.user, classroom),
         },
     )
@@ -216,7 +219,7 @@ def notice_action(request, class_id, code):
     actor = request.user.username
 
     if action == "publish":
-        if notice.status != Notice.STATUS_DRAFT:
+        if notice.status != notice.STATUS_DRAFT:
             return render(request, "console/error.html", {"message": "仅草稿可发布"}, status=409)
         return _publish_draft(request, classroom, notice, data, actor)
 
@@ -234,7 +237,7 @@ def notice_action(request, class_id, code):
         try:
             revise_notice(
                 notice_id=notice.id,
-                bot=notice.classroom_id and _first_bot(classroom),
+                bot=None,
                 actor=actor,
                 changes=changes,
                 expected_revision=data.get("expected_revision"),
@@ -245,18 +248,14 @@ def notice_action(request, class_id, code):
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "cancel":
-        from apps.notices.services import cancel_notice
-
-        cancel_notice(notice, actor=actor)
+        class_actions.cancel_notice(notice, actor=actor)
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "remind":
         return _remind(request, classroom, notice, data, actor)
 
     if action == "close":
-        from apps.notices.services import close_notice
-
-        close_notice(notice, actor=actor)
+        class_actions.close_notice(notice, actor=actor)
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
     raise Http404
 
@@ -279,9 +278,7 @@ def _publish_draft(request, classroom, notice, data, actor):
         remind_before_minutes=data.get("remind_before_minutes"),
         evidence="班委网站手工补全",
     )
-    bot = _first_bot(classroom)
-    if bot is None:
-        return render(request, "console/error.html", {"message": "本班尚未绑定群，无法发布"}, status=422)
+    bot = None
     try:
         published = publish_notice(
             classroom_id=classroom.id,
@@ -299,41 +296,9 @@ def _publish_draft(request, classroom, notice, data, actor):
 
 def _remind(request, classroom, notice, data, actor):
     """定向催办：提交后服务器按最新进度重算实际名单；operation_key 幂等吸收重复点击。"""
-    from apps.delivery.models import OutboundJob
-    from apps.notices.services import render_reminder_text
-    from apps.roster.models import ContactBinding
+    from django.utils import timezone
 
-    operation_key = data.get("operation_key") or uuid.uuid4().hex
-    targets = notice.assignment_set.filter(revoked_at__isnull=True, done_at__isnull=True).select_related("student")
-    bot = _first_bot(classroom)
-    if bot is None:
-        return render(request, "console/error.html", {"message": "本班尚未绑定群"}, status=422)
-    latest = notice.noticerevision_set.filter(revision=notice.current_revision).first()
-    text = render_reminder_text(
-        classroom.name, notice.short_code, latest.title if latest else "", latest.due_at, classroom.timezone
-    ) if latest else f"【{classroom.name}｜{notice.short_code}】请尽快完成。"
-    created = 0
-    for assignment in targets:
-        binding = ContactBinding.objects.filter(
-            bot=bot, student=assignment.student, status=ContactBinding.STATUS_VERIFIED
-        ).first()
-        if binding is None:
-            continue
-        _, made = OutboundJob.objects.get_or_create(
-            dedupe_key=f"remind/{notice.id}/{notice.current_revision}/{operation_key}/{assignment.id}",
-            defaults={
-                "bot": bot,
-                "notice": notice,
-                "assignment": assignment,
-                "revision": notice.current_revision,
-                "kind": OutboundJob.KIND_REMINDER,
-                "target_type": "direct",
-                "target_key": binding.contact_key,
-                "text": text,
-                "run_at": timezone.now(),
-            },
-        )
-        created += 1 if made else 0
+    notice.assignment_set.filter(notice__status="active", done_at__isnull=True, revoked_at__isnull=True).update(nudged_at=timezone.now())
     return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
 
@@ -347,14 +312,9 @@ def manual_mark(request, class_id, code):
     form = ManualMarkForm(request.POST)
     if not form.is_valid():
         return render(request, "console/error.html", {"message": "表单字段不合法"}, status=422)
-    assignment = Assignment.objects.filter(
-        pk=form.cleaned_data["assignment_id"], notice=notice, classroom=classroom
-    ).first()
-    if assignment is None:
+    if not class_actions.mark_assignment(notice, form.cleaned_data["assignment_id"],
+                                         form.cleaned_data["mark"], request.user.username):
         raise Http404
-    from apps.notices.services import manual_mark as do_mark
-
-    do_mark(assignment, form.cleaned_data["mark"], actor=request.user.username)
     return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
 
@@ -375,16 +335,9 @@ def issue_resolve(request, class_id, issue_id):
     classroom = selectors.get_authorized_class(request.user, class_id)
     if not _is_owner(request.user, classroom):
         raise Http404
-    from apps.delivery.models import Issue
-
-    issue = Issue.objects.filter(pk=issue_id, classroom_id=classroom.id).first()
-    if issue is None:
+    if not class_actions.resolve_class_issue(classroom, issue_id, request.POST.get("resolution", "人工补联"),
+                                            request.user.username, request.POST.get("resend") == "1"):
         raise Http404
-    from apps.delivery.services import resolve_issue
-
-    resolution = request.POST.get("resolution", "人工补联")
-    resend = request.POST.get("resend") == "1"
-    resolve_issue(issue, resolution=resolution, actor=request.user.username, resend=resend)
     return redirect("console-exceptions", class_id=classroom.id)
 
 def csrf_failure(request, reason=""):

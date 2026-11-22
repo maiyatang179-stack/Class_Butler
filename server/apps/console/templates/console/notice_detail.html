@@ -6,6 +6,8 @@
 </h1>
 <p class="muted">当前版本 r{{ notice.current_revision }} · 进度：完成 {{ counts.done }} / 已确认 {{ counts.acked }} / 未确认 {{ counts.pending }}（应收 {{ counts.expected }}）</p>
 
+{% if notice.chatmessage %}<p class="muted">{{ notice.chatmessage.draft.source }}</p><p><a href="{% url 'class-chat' classroom.id %}?at={{ notice.chatmessage.pk }}#m{{ notice.chatmessage.pk }}">返回群内原通知</a></p>{% endif %}
+{% if notice.source_event.recognition %}<p>识别方式 · {{ notice.source_event.recognition }}</p>{% endif %}
 {% if can_publish %}
 <div class="card">
   <h3>操作</h3>
@@ -50,7 +52,7 @@
   <table>
     <tr><th>版本</th><th>标题</th><th>截止时间</th><th>提醒时间</th><th>修订原因</th></tr>
     {% for r in revisions %}
-    <tr><td>r{{ r.revision }}</td><td>{{ r.title }}</td><td>{{ r.due_at|default:"—" }}</td><td>{{ r.remind_at|default:"—" }}</td><td>{{ r.revision_reason }}</td></tr>
+    <tr><td>r{{ r.revision }}</td><td>{{ r.title }}</td><td>{{ r.due_at|default:"—" }}</td><td>{{ r.remind_at|default:"—" }}</td><td>{{ r.revision_reason }}{% if r.group_plan %} · {{ r.group_plan.title }}{% endif %}</td></tr>
     {% endfor %}
   </table>
 </div>

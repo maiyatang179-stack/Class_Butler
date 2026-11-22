@@ -1,0 +1,3 @@
+<form method="post" action="{% url 'task-receipt' task.pk %}">{% csrf_token %}
+{% if not task.ack_at %}<button class="btn btn-light" name="action" value="ack">已收到</button>{% endif %}
+<button class="btn" name="action" value="done">标记完成</button></form>

@@ -56,15 +56,12 @@ def cancel_notice(notice, actor: str) -> None:
     """取消：终止未发任务；取消后恢复服务也不会补发。"""
     from django.db import transaction
 
-    from apps.delivery.models import OutboundJob
     from apps.roster.models import AuditEvent
 
     with transaction.atomic():
         notice.status = "cancelled"
         notice.save(update_fields=["status", "updated_at"])
-        OutboundJob.objects.filter(
-            notice=notice, state=OutboundJob.STATE_QUEUED
-        ).update(state=OutboundJob.STATE_SKIPPED, last_error="通知已取消")
+        notice.outboundjob_set.cancel_queued()
         AuditEvent.objects.create(
             actor=actor, classroom=notice.classroom,
             action="notice.cancel", object_ref=notice.short_code, summary="取消通知并终止未发任务",

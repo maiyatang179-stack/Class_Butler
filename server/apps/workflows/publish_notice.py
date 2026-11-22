@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.delivery.models import Issue, OutboundJob
 from apps.notices.models import Assignment, Notice, NoticeRevision
 from apps.notices.services import render_ack_text, render_dm_text
-from apps.roster.models import AuditEvent, ClassRole, Classroom, ContactBinding, Membership
+from apps.roster.models import AuditEvent, ClassRole, Classroom, ContactBinding, GroupPlan, Membership
 
 
 class PublishError(Exception):
@@ -40,14 +40,16 @@ def publish_notice(*, classroom_id, bot, sender_key, source_event, item: Publish
     with transaction.atomic():
         classroom = Classroom.objects.select_for_update().get(pk=classroom_id)
 
-        authorized = ClassRole.objects.filter(
-            classroom=classroom, bot=bot, sender_key=sender_key
-        ).exists()
-        if not authorized and web_user is not None:
-            authorized = ClassRole.objects.filter(classroom=classroom, web_user=web_user).exists()
+        if web_user is not None:
+            authorized = web_user.is_superuser or ClassRole.objects.filter(classroom=classroom, web_user=web_user).exists()
+        else:
+            authorized = bot is not None and ClassRole.objects.filter(
+                classroom=classroom, bot=bot, sender_key=sender_key
+            ).exists()
         if not authorized:
             raise PublishError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
 
+        group_plan = GroupPlan.objects.filter(classroom=classroom, active=True).first()
         memberships = Membership.objects.filter(classroom=classroom, active=True).select_related("student")
         if item.audience_type == "group":
             memberships = memberships.filter(group_key=item.audience_label)
@@ -78,6 +80,7 @@ def publish_notice(*, classroom_id, bot, sender_key, source_event, item: Publish
             source_excerpt=item.evidence,
             due_at=item.due_at,
             remind_at=remind_at,
+            group_plan=group_plan if item.audience_type == "group" else None,
             audience_snapshot=[
                 {"student_id": str(m.student_id), "student_no": m.student.student_no, "group_key": m.group_key}
                 for m in memberships
@@ -92,6 +95,8 @@ def publish_notice(*, classroom_id, bot, sender_key, source_event, item: Publish
                 classroom=classroom,
                 target_group_at_publish=m.group_key,
             )
+            if bot is None:
+                continue
             contact_key = _contact_key_for(bot, m.student)
             if contact_key:
                 OutboundJob.objects.create(
@@ -128,20 +133,21 @@ def publish_notice(*, classroom_id, bot, sender_key, source_event, item: Publish
                     run_at=remind_at,
                 )
 
-        ack_text = render_ack_text(
-            classroom.name, short_code, item.title, item.due_at, classroom.timezone, len(memberships)
-        )
-        OutboundJob.objects.create(
-            bot=bot,
-            notice=notice,
-            revision=1,
-            kind=OutboundJob.KIND_ACK,
-            dedupe_key=f"ack/{notice.id}/1",
-            target_type="group",
-            target_key=source_event.conversation_key if source_event else "",
-            text=ack_text,
-            run_at=now,
-        )
+        if bot is not None:
+            ack_text = render_ack_text(
+                classroom.name, short_code, item.title, item.due_at, classroom.timezone, len(memberships)
+            )
+            OutboundJob.objects.create(
+                bot=bot,
+                notice=notice,
+                revision=1,
+                kind=OutboundJob.KIND_ACK,
+                dedupe_key=f"ack/{notice.id}/1",
+                target_type="group",
+                target_key=source_event.conversation_key if source_event else "",
+                text=ack_text,
+                run_at=now,
+            )
 
         AuditEvent.objects.create(
             actor=sender_key,

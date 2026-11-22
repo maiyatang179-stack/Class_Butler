@@ -2,8 +2,8 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-COPY server/pyproject.toml ./
-RUN pip install --no-cache-dir "django>=5.2,<5.3" "psycopg[binary]>=3.2" gunicorn
+COPY server/requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock gunicorn
 
 COPY server/ ./
 

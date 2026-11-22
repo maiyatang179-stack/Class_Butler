@@ -1,0 +1,3 @@
+{% extends "console/base.html" %}{% block content %}<a href="{% url 'class-chat' classroom.id %}">返回群聊</a>
+<h1>核对通知</h1><article class="card"><p>{{ message.text }}</p>{% if message.draft.source %}<p class="muted">{{ message.draft.source }}</p>{% endif %}{% if message.draft.question %}<p>{{ message.draft.question }}</p>{% endif %}
+<form method="post">{% csrf_token %}{{ form.as_p }}<button class="btn">确认发布到{{ classroom.name }}</button></form></article>{% endblock %}

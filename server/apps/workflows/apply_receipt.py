@@ -15,12 +15,19 @@ from apps.roster.models import ContactBinding
 SHORT_CODE_RE = re.compile(r"([A-Z]{2,4}-\d{1,4})")
 CHOICE_RE = re.compile(r"^第\s*([0-9一二两三四五六七八九十]+)\s*[项个条]")
 CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-DONE_RE = re.compile(r"完成|做完|交了|已交|搞定")
-ACK_RE = re.compile(r"收到|确认|知道了")
+DONE_RE = re.compile(r"(?:我)?(?:(?:已经|已)?(?:完成|做完|搞定|交完)(?:了)?|(?:已交|已提交|交了|提交了))")
+ACK_RE = re.compile(r"(?:我)?(?:已经|已)?(?:收到|确认|知道|知晓)(?:了)?")
 
 
 def _parse_num(raw: str) -> int:
-    return CN_NUM[raw] if raw in CN_NUM else int(raw)
+    if raw.isdecimal():
+        return int(raw) if len(raw) < 8 else 0
+    if raw in CN_NUM:
+        return CN_NUM[raw]
+    tens, separator, ones = raw.partition("十")
+    if separator and (not tens or tens in CN_NUM) and (not ones or ones in CN_NUM):
+        return CN_NUM.get(tens, 1) * 10 + CN_NUM.get(ones, 0)
+    return 0
 
 
 def _send_dm(event: InboxEvent, text: str) -> None:
@@ -49,7 +56,7 @@ def handle_receipt_event(event: InboxEvent) -> str:
     """私聊限定：仅 direct 计为个人回执；群消息中的“收到”不计（由 process_event 分发保证）。"""
     with transaction.atomic():
         binding = (
-            ContactBinding.objects.filter(
+            ContactBinding.objects.select_for_update(of=("self",)).filter(
                 bot=event.bot, contact_key=event.sender_key, status=ContactBinding.STATUS_VERIFIED
             )
             .select_related("student")
@@ -104,7 +111,8 @@ def _apply_by_choice(event: InboxEvent, student, n: int, now) -> str:
         return InboxEvent.STATUS_APPLIED
     assignment = (
         Assignment.objects.filter(
-            pk=choice.candidate_ids[n - 1], student=student, revoked_at__isnull=True
+            pk=choice.candidate_ids[n - 1], student=student, revoked_at__isnull=True,
+            notice__status=Notice.STATUS_ACTIVE
         )
         .select_related("notice", "notice__classroom")
         .first()
@@ -114,14 +122,14 @@ def _apply_by_choice(event: InboxEvent, student, n: int, now) -> str:
         return InboxEvent.STATUS_APPLIED
     choice.used_at = now
     choice.save(update_fields=["used_at"])
-    return _mark_progress(event, assignment, "完成", now)
+    return _mark_progress(event, assignment, choice.source_event.text, now)
 
 
 def _apply_by_candidates(event: InboxEvent, student, text: str, now) -> str:
     """③ 候选检索：零候选给查询说明；单一候选直接确认；多候选创建带班名和短码的列表。"""
     candidates = list(
         Assignment.objects.filter(
-            student=student, revoked_at__isnull=True, notice__status=Notice.STATUS_ACTIVE
+            student=student, revoked_at__isnull=True, done_at__isnull=True, notice__status=Notice.STATUS_ACTIVE
         )
         .select_related("notice", "notice__classroom")
         .order_by("notice__created_at")
@@ -151,8 +159,9 @@ def _apply_by_candidates(event: InboxEvent, student, text: str, now) -> str:
 
 def _mark_progress(event: InboxEvent, assignment: Assignment, text: str, now) -> str:
     """进度状态转换：重复回执返回当前结果、不覆盖首次时间（首达优先）。"""
-    is_done = bool(DONE_RE.search(text))
-    is_ack = bool(ACK_RE.search(text))
+    action = SHORT_CODE_RE.sub("", text).strip(" \t\n，,。.!！")
+    is_done = bool(DONE_RE.fullmatch(action))
+    is_ack = bool(ACK_RE.fullmatch(action))
     if not is_done and not is_ack:
         _send_dm(
             event,

@@ -23,6 +23,14 @@ services:
              gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3"
     environment:
       DATABASE_URL: postgresql://class_notice:${POSTGRES_PASSWORD}@db:5432/class_notice
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-mailto:admin@localhost.localdomain}
+      MODEL_JSON_SCHEMA: ${MODEL_JSON_SCHEMA:-0}
+      MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-20}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set in .env}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost}
       SESSION_COOKIE_SECURE: "1"
@@ -38,9 +46,17 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: python manage.py run_worker
+    command: python manage.py run_web_reminders
     environment:
       DATABASE_URL: postgresql://class_notice:${POSTGRES_PASSWORD}@db:5432/class_notice
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-mailto:admin@localhost.localdomain}
+      MODEL_JSON_SCHEMA: ${MODEL_JSON_SCHEMA:-0}
+      MODEL_TIMEOUT_SECONDS: ${MODEL_TIMEOUT_SECONDS:-20}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set in .env}
     depends_on:
       db:

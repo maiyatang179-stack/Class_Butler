@@ -1,0 +1,4 @@
+{% extends "console/base.html" %}{% block content %}<h1>AI 接口设置</h1><div class="card">
+<p>配置 OpenAI 兼容的模型服务。{% if has_key %}已有可用配置密钥。{% endif %}</p>
+{% if status %}<p role="status">{{ status }}</p>{% endif %}<form method="post">{% csrf_token %}{{ form.as_p }}
+<button name="action" value="test">测试模型调用</button><button name="action" value="save">保存配置</button></form></div>{% endblock %}

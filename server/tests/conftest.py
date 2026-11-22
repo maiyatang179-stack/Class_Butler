@@ -109,3 +109,13 @@ def frozen_now(monkeypatch):
 
     monkeypatch.setattr(djtz, "now", fake_now)
     return SimpleNamespace(now=lambda: current, advance=advance)
+
+
+@pytest.fixture(autouse=True)
+def isolate_model_provider(settings):
+    from apps.interpretation.providers.http_model import get_provider
+
+    settings.MODEL_BASE_URL = ""
+    get_provider.cache_clear()
+    yield
+    get_provider.cache_clear()

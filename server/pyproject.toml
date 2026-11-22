@@ -8,6 +8,8 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pydantic>=2.7",
     "httpx>=0.27",
+    "pywebpush>=2.5,<3",
+    "python-dotenv>=1,<2",
 ]
 
 [project.optional-dependencies]
@@ -79,6 +81,8 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "console 只调 workflows 与 roster 查询"
 type = "forbidden"
+# 入口通过 workflows 访问业务域；禁止入口直接越层导入。
+allow_indirect_imports = true
 source_modules = ["apps.console"]
 forbidden_modules = [
     "apps.notices",
@@ -90,6 +94,8 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "gateway_api 只调 workflows"
 type = "forbidden"
+# 入口通过 workflows 访问业务域；禁止入口直接越层导入。
+allow_indirect_imports = true
 source_modules = ["apps.gateway_api"]
 forbidden_modules = [
     "apps.roster",

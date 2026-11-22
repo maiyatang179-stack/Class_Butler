@@ -33,8 +33,14 @@ class Transport:
             raise TransportError(str(e)) from e
         try:
             body = resp.json()
-        except ValueError:
+        except ValueError as exc:
+            if resp.is_success:
+                raise TransportError("invalid JSON from the gateway") from exc
             body = {}
+        if 300 <= resp.status_code < 400 or not isinstance(body, dict):
+            raise TransportError("unexpected gateway response")
+        if resp.is_success and not resp.headers.get("content-type", "").startswith("application/json"):
+            raise TransportError("expected a JSON response from the gateway")
         if resp.status_code >= 500:
             raise TransportError(f"server error {resp.status_code}")
         if resp.status_code >= 400:
@@ -54,6 +60,8 @@ class Transport:
                 "adapter_mode": adapter_mode,
             },
         )
+        if not body.get("lease_token"):
+            raise TransportError("gateway heartbeat missing lease token")
         return body
 
     def report_event(self, payload: dict) -> tuple[int, dict]:

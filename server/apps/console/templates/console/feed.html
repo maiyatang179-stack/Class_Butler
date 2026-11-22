@@ -1,0 +1,13 @@
+{% if page.has_next %}<a class="page-link" href="?page={{ page.next_page_number }}">查看更早消息</a>{% endif %}
+{% for m in feed %}
+{% ifchanged m.created_at|date:"Y-m-d H:i" %}<time class="stamp">{{ m.created_at|date:"m月d日 H:i" }}</time>{% endifchanged %}
+<article id="m{{ m.pk }}" class="line {% if m.author_id == user.pk %}mine{% endif %}">
+<span class="avatar tone-{{ m.author_id|divisibleby:2|yesno:'a,b' }}" aria-hidden="true">{{ m.author.get_full_name|default:m.author.username|slice:":1" }}</span>
+<div class="message-stack"><span class="sender">{{ m.author.get_full_name|default:m.author.username }}</span>
+<div class="bubble">{{ m.text }}</div>
+{% if m.notice_id %}<section class="notice-card"><small>群通知 · {{ m.notice.get_status_display }}</small><h3>{{ m.revision.title }}</h3><p>截止 {{ m.revision.due_at|date:"m月d日 H:i" }}</p>
+{% if manager %}<a href="{% url 'console-notice-detail' classroom.id m.notice.short_code %}">查看完成情况 ›</a>{% endif %}
+{% if m.task and m.notice.status == "active" %}{% if m.task.done_at %}<small>已完成</small>{% else %}{% include "console/receipt.html" with task=m.task %}{% endif %}{% endif %}
+</section>{% elif m.is_request and manager and m.author_id == user.pk %}{% if m.draft.auto %}<p class="assistant-status">班务助手正在处理通知…</p>{% else %}<p class="assistant-status">{{ m.draft.question }}</p>{% endif %}{% if not m.draft.auto %}<a class="draft-link" href="{% url 'chat-confirm' classroom.id m.pk %}">核对并发布通知 ›</a><form method="post" action="{% url 'chat-retry' classroom.pk m.pk %}">{% csrf_token %}<button class="btn btn-light">让助手重试</button></form>{% endif %}{% endif %}{% if m.assistant_reply %}<p class="assistant-status">班务助手 · {{ m.assistant_reply }}</p>{% endif %}</div></article>
+{% empty %}<p class="empty">还没有群消息</p>{% endfor %}
+{% if page.has_previous %}<a class="page-link" href="?page={{ page.previous_page_number }}">查看更新消息</a>{% endif %}

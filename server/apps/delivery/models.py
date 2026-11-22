@@ -51,6 +51,9 @@ class InboxEvent(models.Model):
     payload = models.JSONField(default=dict)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_RECEIVED)
     received_at = models.DateTimeField(auto_now_add=True)
+    recognition = models.CharField(max_length=255, blank=True, default="")
+    processing_started_at = models.DateTimeField(null=True, blank=True)
+    processing_attempt = models.PositiveIntegerField(default=0)
     processed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -66,7 +69,16 @@ class InboxEvent(models.Model):
         return f"{self.bot.bot_key}:{self.conversation_key}:{self.source_message_id}"
 
 
+class OutboundJobQuerySet(models.QuerySet):
+    def cancel_queued(self):
+        return self.filter(state=self.model.STATE_QUEUED).update(
+            state=self.model.STATE_SKIPPED, last_error="通知已取消"
+        )
+
+
 class OutboundJob(models.Model):
+    objects = OutboundJobQuerySet.as_manager()
+
     KIND_INITIAL = "initial"
     KIND_REMINDER = "reminder"
     KIND_CHANGE = "change"

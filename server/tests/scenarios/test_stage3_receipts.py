@@ -382,3 +382,36 @@ class TestUnknownManualReview:
         assert OutboundJob.objects.filter(kind="initial").count() == before + 1, "人工确认后补发正常投递"
         issue.refresh_from_db()
         assert issue.status == Issue.STATUS_RESOLVED
+
+
+@pytest.mark.parametrize("reply", ["尚未完成", "完成了吗？", "没有收到"])
+def test_ambiguous_receipt_keeps_progress(two_classes, api_client, reply):
+    publish_a(api_client, two_classes.bot)
+    post_and_process(api_client, direct_event(two_classes.bot, "contact_s001", f"WL-001 {reply}", "d1"))
+    item = assignment_of("WL-001", "S001")
+    assert item.done_at is None and item.ack_at is None
+
+
+def test_choice_preserves_ack_intent(two_classes, api_client):
+    publish_a(api_client, two_classes.bot)
+    publish_a(api_client, two_classes.bot, "g2", "第二组周五18点前交报名表。")
+    post_and_process(api_client, direct_event(two_classes.bot, "contact_s001", "收到", "d1"))
+    post_and_process(api_client, direct_event(two_classes.bot, "contact_s001", "第 1 项", "d2"))
+    item = assignment_of("WL-001", "S001")
+    assert item.ack_at is not None and item.done_at is None
+
+
+def test_worker_recovers_expired_event_once(two_classes, api_client, frozen_now):
+    from apps.delivery.models import InboxEvent
+    from apps.notices.models import Notice
+    from apps.workflows.process_event import process_pending_events
+
+    event = group_event(two_classes.bot, text="第二组周五18点前交报告。")
+    api_client.post("/api/gateway/v1/events", data=event, content_type="application/json")
+    from django.utils import timezone
+    InboxEvent.objects.update(status="processing", processing_started_at=timezone.now(), processing_attempt=1)
+    assert process_pending_events() == []
+    frozen_now.advance(minute=10)
+    assert process_pending_events() == ["applied"]
+    assert process_pending_events() == []
+    assert Notice.objects.count() == 1

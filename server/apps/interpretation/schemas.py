@@ -6,7 +6,7 @@
 from datetime import datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 class PublishItem(BaseModel):
@@ -41,6 +41,7 @@ class ExtractRequest(BaseModel):
 
 
 class ExtractResult(BaseModel):
+    _verified_model: str = PrivateAttr(default="")
     model_config = ConfigDict(extra="forbid")
 
     intent: Literal["publish", "revise", "cancel", "query", "unknown"]
@@ -65,7 +66,7 @@ def validate_result(request: ExtractRequest, result: ExtractResult) -> ExtractRe
     """领域校验：证据子串、时间顺序、小组存在性。失败抛 ValueError，由调用方降级草稿。"""
     if result.intent == "publish":
         for item in result.items:
-            if item.evidence not in request.text:
+            if not item.evidence.strip() or item.evidence not in request.text:
                 raise ValueError("证据必须是原文子串")
             if item.due_at <= request.sent_at:
                 raise ValueError("截止时间必须晚于消息发送时间")

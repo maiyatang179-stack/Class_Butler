@@ -9,8 +9,8 @@
   <tr>
     <td><a href="{% url 'console-notice-detail' classroom.id row.notice.short_code %}">{{ row.notice.short_code }}</a></td>
     <td>{{ row.notice.get_status_display }}</td>
-    <td>{% if row.notice.status == 'draft' %}{{ row.notice.pending_questions|join:"；" }}{% else %}{{ row.notice.noticerevision_set.first.title }}{% endif %}</td>
-    <td>{{ row.notice.noticerevision_set.first.due_at|default:"—" }}</td>
+    <td>{% if row.notice.status == 'draft' %}{{ row.notice.pending_questions|join:"；" }}{% else %}{{ row.revision.title }}{% endif %}</td>
+    <td>{{ row.revision.due_at|default:"—" }}</td>
     <td>{{ row.counts.done }} / {{ row.counts.acked }} / {{ row.counts.pending }}</td>
     <td>{{ row.counts.expected }}</td>
   </tr>

@@ -65,7 +65,7 @@ def _get(client, url):
 def test_view_notice_list(identity, two_classes, client):
     client.force_login(identity)
     resp = _get(client, f"/classes/{two_classes.class_a.id}/notices/")
-    expected_ok = identity.username in ("matrix-admin", "owner_a", "teacher_a", "matrix-student")
+    expected_ok = identity.username in ("matrix-admin", "owner_a", "teacher_a")
     assert (resp.status_code in (200, 302)) == expected_ok
     assert (resp.status_code == 404) == (not expected_ok)
 
@@ -73,8 +73,16 @@ def test_view_notice_list(identity, two_classes, client):
 def test_view_notice_detail(identity, two_classes, client, notice):
     client.force_login(identity)
     resp = _get(client, f"/classes/{two_classes.class_a.id}/notices/{notice.short_code}/")
-    expected_ok = identity.username in ("matrix-admin", "owner_a", "teacher_a", "matrix-student")
+    expected_ok = identity.username in ("matrix-admin", "owner_a", "teacher_a")
     assert (resp.status_code == 200) == expected_ok
+
+
+def test_view_roster_page(identity, two_classes, client):
+    client.force_login(identity)
+    resp = _get(client, f"/classes/{two_classes.class_a.id}/roster/")
+    expected_ok = identity.username in ("matrix-admin", "owner_a", "teacher_a")
+    assert (resp.status_code == 200) == expected_ok
+    assert (resp.status_code == 404) == (not expected_ok)
 
 
 def test_roster_import_denied_for_non_managers(identity, two_classes, client):

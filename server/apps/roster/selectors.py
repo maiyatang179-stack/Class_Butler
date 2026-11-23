@@ -1,14 +1,16 @@
-"""班委网站使用的班级查询。
+"""管理页面的班级查询入口。
 
-页面访问过滤基于 permissions.can_view_class（学生凭班籍也能进入班级页）；
-管理类页面在各自视图里再用 can_manage_class 收紧。
+get_authorized_class 仅供管理页面（名册、通知管理等）使用：只允许
+管理员、本班老师、本班学委（managed_class_ids 内的班级），学生与
+外班老师一律 404。面向学生的页面（群聊、长期分组、我的班级）用
+visible_rooms 或 permissions.can_view_class。
 """
 
 from django.core.exceptions import ValidationError
 from django.http import Http404
 
 from apps.roster.models import Classroom
-from apps.roster.permissions import can_view_class, managed_class_ids
+from apps.roster.permissions import managed_class_ids
 
 
 def get_authorized_class(user, class_id) -> Classroom:
@@ -16,7 +18,7 @@ def get_authorized_class(user, class_id) -> Classroom:
         classroom = Classroom.objects.get(pk=class_id)
     except (Classroom.DoesNotExist, ValueError, TypeError, ValidationError) as e:
         raise Http404 from e
-    if not can_view_class(user, classroom):
+    if classroom.pk not in managed_class_ids(user):
         raise Http404
     return classroom
 

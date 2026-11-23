@@ -135,6 +135,8 @@ def test_manager_without_membership_sees_only_manage_section(two_classes, client
     assert "设备提醒" not in body, "无班籍不显示设备提醒开关"
     assert "暂时没有需要处理的事" in body, "管理区块空状态始终显示"
     assert "需要我处理" in body
+    assert "目前没有待处理的事项" not in body, "无班籍不显示任务列表空卡片"
+    assert 'id="task-list"' not in body, "无班籍不渲染任务列表容器"
 
 
 def test_fragment_carries_data_version(two_classes, client, django_user_model):

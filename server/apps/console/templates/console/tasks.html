@@ -29,17 +29,9 @@ document.getElementById('push-toggle').onclick=function(){devicePush(this.datase
 </script>{% endif %}
 <h2>我的任务</h2>
 <nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="/tasks/?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="/tasks/?view=done">已完成</a></nav>
-{% endif %}
 <div id="task-list" data-view="{% if completed %}done{% else %}pending{% endif %}">
 {% include "console/task_list.html" %}
 </div>
-{% if is_manager %}
-<h2>需要我处理</h2>
-{% for m in manage_rows %}<article class="card notice"><span class="muted">{{ m.classroom.name }} · {{ m.notice.short_code }}</span>
-<h2>{{ m.title }}</h2><p>已过截止时间，还有 {{ m.pending }} 人未完成</p>
-<div class="actions"><a href="{% url 'console-notice-detail' m.classroom_id m.notice.short_code %}">查看详情</a></div></article>
-{% empty %}<div class="card">暂时没有需要处理的事</div>{% endfor %}
-{% endif %}
 <script>
 (function(){
  const box=document.getElementById('task-list');
@@ -64,4 +56,13 @@ document.getElementById('push-toggle').onclick=function(){devicePush(this.datase
   }catch(e){}
  },30000);
 })();
-</script></div></section>{% endblock %}
+</script>
+{% endif %}
+{% if is_manager %}
+<h2>需要我处理</h2>
+{% for m in manage_rows %}<article class="card notice"><span class="muted">{{ m.classroom.name }} · {{ m.notice.short_code }}</span>
+<h2>{{ m.title }}</h2><p>已过截止时间，还有 {{ m.pending }} 人未完成</p>
+<div class="actions"><a href="{% url 'console-notice-detail' m.classroom_id m.notice.short_code %}">查看详情</a></div></article>
+{% empty %}<div class="card">暂时没有需要处理的事</div>{% endfor %}
+{% endif %}
+</div></section>{% endblock %}

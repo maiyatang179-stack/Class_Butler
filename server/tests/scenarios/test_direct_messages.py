@@ -142,7 +142,8 @@ def test_publish_sends_new_to_students_with_accounts(two_classes, class_a_studen
 def test_notify_students_idempotent(two_classes, class_a_students):
     notice = _publish(two_classes)
     assert DirectMessage.objects.count() == 2
-    notify_students(notice=notice, kind="new")
+    report = notify_students(notice=notice, kind="new")
+    assert report.sent == 0
     assert DirectMessage.objects.count() == 2
 
 

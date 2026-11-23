@@ -83,7 +83,7 @@ def notify_students(*, notice, kind: str, text: str | None = None) -> DeliveryRe
         if web_user is None:
             skipped += 1
             continue
-        DirectMessage.objects.get_or_create(
+        _, created = DirectMessage.objects.get_or_create(
             assignment=assignment,
             kind=kind,
             notice_revision=notice_revision,
@@ -94,5 +94,6 @@ def notify_students(*, notice, kind: str, text: str | None = None) -> DeliveryRe
                 "text": rendered,
             },
         )
-        sent += 1
+        if created:
+            sent += 1
     return DeliveryReport(sent=sent, skipped=skipped)

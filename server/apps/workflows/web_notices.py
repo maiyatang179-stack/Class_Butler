@@ -1,6 +1,7 @@
 from django.db.models import F, OuterRef, Subquery
 from django.utils import timezone
 
+from apps.interpretation.configuration import AI_UNCONFIGURED_MESSAGE, active_configuration
 from apps.interpretation.providers.http_model import get_provider
 from apps.interpretation.schemas import ExtractRequest
 from apps.notices.models import Assignment, NoticeRevision
@@ -26,8 +27,11 @@ def preview(text, room, sent_at):
     item = explicit_notice(text, room, sent_at) or parse_command(text, sent_at, room)
     source = "指令解析"
     if item is None:
+        config = active_configuration()
+        if not (config.base_url and config.model and config.api_key):
+            return {"question": AI_UNCONFIGURED_MESSAGE}
         parsed = get_provider().extract(ExtractRequest(text=text, sent_at=sent_at, timezone=room.timezone,
-                                                      known_groups=known_groups(room)))
+                                                       known_groups=known_groups(room)))
         if parsed.intent != "publish" or len(parsed.items) != 1:
             return {"question": " ".join(parsed.questions) or "请每次确认一个事项，并核对对象和时间。"}
         item = parsed.items[0]

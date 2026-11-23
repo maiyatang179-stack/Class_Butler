@@ -1,0 +1,11 @@
+{% extends "console/base.html" %}
+{% block title %}我的班级 - 班务助手{% endblock %}
+{% block content %}
+<h1>我的班级</h1>
+{% for m in memberships %}
+<div class="card">
+  <h3>{{ m.classroom.name }}</h3>
+  <p class="muted">我的小组：{{ m.group_key|default:"暂未分组" }}</p>
+</div>
+{% empty %}<p class="empty">暂未加入班级</p>{% endfor %}
+{% endblock %}

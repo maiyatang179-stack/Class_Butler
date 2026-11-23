@@ -38,7 +38,9 @@ body{font-size:16px;background:#f4f4f4}
 
 @media(max-width:700px){
  .messenger{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 68px}
- .in-workspace .sidebar{display:none}.in-workspace .rail,.in-room .rail,.in-list .rail{display:flex;grid-row:2;grid-column:1;flex-direction:row;justify-content:space-around;padding:4px 0 max(4px,env(safe-area-inset-bottom));gap:0}
+ .messenger.in-room{grid-template-rows:minmax(0,1fr)}
+ .in-workspace .sidebar{display:none}.in-workspace .rail,.in-list .rail{display:flex;grid-row:2;grid-column:1;flex-direction:row;justify-content:space-around;padding:4px 0 max(4px,env(safe-area-inset-bottom));gap:0}
+ .in-room .rail{display:none}
  .rail .identity,.rail-logout{display:none}.rail a{font-size:13px;gap:4px;min-width:65px;padding:4px}
  .conversation,.workspace-pane,.task-pane{grid-row:1;grid-column:1;min-height:0}
  .thread-head{height:56px;min-height:56px;padding:0 16px}.thread-head h2{font-size:18px;text-align:left}.workspace-pane{grid-template-rows:56px minmax(0,1fr)}

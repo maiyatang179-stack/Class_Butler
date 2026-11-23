@@ -73,6 +73,15 @@ def rooms(request):
 
 
 @login_required
+def my_classes(request):
+    """学生只读班级页：班级名与自己所在的长期小组。"""
+    memberships = Membership.objects.filter(
+        student__web_user=request.user, active=True
+    ).select_related("classroom").order_by("classroom__name")
+    return render(request, "console/my_classes.html", {"memberships": memberships})
+
+
+@login_required
 def chat(request, class_id):
     room = get_object_or_404(visible_rooms(request.user), pk=class_id)
     manager = class_id in managed_class_ids(request.user)

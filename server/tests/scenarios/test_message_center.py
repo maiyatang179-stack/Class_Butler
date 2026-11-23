@@ -169,6 +169,23 @@ def test_archived_card_shows_archived_label(two_classes, student_user, client):
     assert "已取消" not in body
 
 
+def test_revoked_assignment_card_hides_receipt_buttons(two_classes, student_user, client):
+    notice = _publish(two_classes)
+    assignment = notice.assignment_set.get(student__web_user=student_user)
+    assignment.revoked_at = _DUE
+    assignment.save(update_fields=["revoked_at"])
+    client.force_login(student_user)
+    body = client.get(reverse("assistant-inbox")).content.decode()
+    assert "确认收到" not in body
+    assert "我已完成" not in body
+    assert "已不需要处理" in body
+    assignment.done_at = _DUE
+    assignment.save(update_fields=["done_at"])
+    body = client.get(reverse("assistant-inbox")).content.decode()
+    assert "已完成" not in body
+    assert "已不需要处理" in body
+
+
 def test_assistant_inbox_404_for_user_without_membership(two_classes, client):
     client.force_login(two_classes.user_a)
     resp = client.get(reverse("assistant-inbox"))

@@ -1,0 +1,128 @@
+"""任务五：待办页改版。
+
+学生卡片固定四行（班级·编号/事项/截止+状态/动作按钮，完成后按钮变状态标签）；
+设备提醒合并为单开关；fragment 局部刷新返回列表片段；老师学委待办列出
+管理班里已过截止仍有人未完成的通知；学生+管理身份双区块。
+"""
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from apps.roster.models import Membership, Student
+
+pytestmark = pytest.mark.django_db
+
+
+def _publish(two_classes, author, title, due_at):
+    from apps.workflows.publish_notice import PublishItem, publish_notice
+
+    return publish_notice(classroom=two_classes.class_a, author=author,
+                          item=PublishItem(title=title, audience_type="class", audience_label="",
+                                           due_at=due_at, remind_before_minutes=60, evidence=title))
+
+
+@pytest.fixture
+def overdue_notice(two_classes):
+    """已过截止且有人未完成的通知（老师待办应命中）。"""
+    due = datetime(2026, 11, 20, 18, tzinfo=ZoneInfo("Asia/Shanghai"))
+    return _publish(two_classes, two_classes.user_a, "逾期未交报告", due)
+
+
+def _student(django_user_model, two_classes, username):
+    user = django_user_model.objects.create_user(username, password="pw")
+    student = Student.objects.create(student_no=f"T{username[-4:]}", name=username, web_user=user)
+    Membership.objects.create(classroom=two_classes.class_a, student=student)
+    return user
+
+
+def test_student_card_buttons_become_labels(two_classes, client, django_user_model):
+    user = _student(django_user_model, two_classes, "task-student")
+    notice = _publish(two_classes, two_classes.user_a, "提交报告",
+                      datetime(2026, 11, 30, 18, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assignment = notice.assignment_set.get(student__web_user=user)
+    client.force_login(user)
+    body = client.get("/tasks/").content.decode()
+    assert "确认收到" in body and "我已完成" in body, "未完成时按钮写动作"
+    assert "已确认" not in body
+
+    client.post(f"/tasks/{assignment.pk}/receipt/", {"action": "ack"})
+    body = client.get("/tasks/").content.decode()
+    assert "已确认" in body, "确认后按钮变成状态标签"
+    assert "确认收到" not in body, "已确认后不能再点确认"
+    assert "我已完成" in body
+
+    client.post(f"/tasks/{assignment.pk}/receipt/", {"action": "done"})
+    body = client.get("/tasks/?view=done").content.decode()
+    assert "已完成" in body
+    assert "我已完成" not in body, "完成后按钮变成状态标签，不能再点"
+
+
+def test_fragment_returns_list_only(two_classes, client):
+    client.force_login(two_classes.user_a)
+    resp = client.get("/tasks/?fragment=1")
+    body = resp.content.decode()
+    assert "task-pane" not in body, "片段不含整页框架"
+    assert "devicePush" not in body, "片段不含整页脚本"
+
+
+def test_push_toggle_is_single_button(two_classes, client, settings):
+    settings.WEB_PUSH_PUBLIC_KEY = "test-key"
+    client.force_login(two_classes.user_a)
+    body = client.get("/tasks/").content.decode()
+    assert "设备提醒：未开启" in body
+    assert 'id="enable"' not in body and 'id="disable"' not in body, "旧双按钮不得残留"
+
+
+def test_no_full_page_reload_script(two_classes, client):
+    client.force_login(two_classes.user_a)
+    body = client.get("/tasks/").content.decode()
+    assert "location.reload()" not in body, "去掉整页刷新"
+
+
+def test_teacher_todo_lists_overdue(two_classes, client, overdue_notice):
+    client.force_login(two_classes.user_a)
+    body = client.get("/tasks/").content.decode()
+    assert "需要我处理" in body
+    assert "逾期未交报告" in body
+    assert "人未完成" in body
+    assert f"/classes/{two_classes.class_a.id}/notices/{overdue_notice.short_code}/" in body
+
+
+def test_monitor_todo_lists_overdue(two_classes, client, overdue_notice):
+    client.force_login(two_classes.teacher_a)
+    body = client.get("/tasks/").content.decode()
+    assert "逾期未交报告" in body
+
+
+def test_student_todo_shows_empty_state_for_manage(two_classes, client, django_user_model):
+    user = _student(django_user_model, two_classes, "only-student")
+    client.force_login(user)
+    body = client.get("/tasks/").content.decode()
+    assert "需要我处理" not in body, "纯学生不显示管理区块"
+
+
+def test_dual_identity_sees_both_sections(two_classes, client, django_user_model, overdue_notice):
+    """B 班学生 + A 班老师：上下两个区块都显示。"""
+    user = django_user_model.objects.create_user("dual-user", password="pw")
+    student = Student.objects.create(student_no="D0001", name="双身份", web_user=user)
+    Membership.objects.create(classroom=two_classes.class_b, student=student)
+    from apps.roster.models import ClassRole
+
+    ClassRole.objects.create(classroom=two_classes.class_a, web_user=user, role=ClassRole.ROLE_TEACHER)
+    notice_b = _publish_b(two_classes, user)
+    client.force_login(user)
+    body = client.get("/tasks/").content.decode()
+    assert "我的任务" in body and "需要我处理" in body
+    assert notice_b in body and "逾期未交报告" in body
+
+
+def _publish_b(two_classes, user):
+    from apps.workflows.publish_notice import PublishItem, publish_notice
+
+    n = publish_notice(classroom=two_classes.class_b, author=two_classes.user_b,
+                       item=PublishItem(title="B班作业", audience_type="class", audience_label="",
+                                        due_at=datetime(2026, 11, 30, 18, tzinfo=ZoneInfo("Asia/Shanghai")),
+                                        remind_before_minutes=60, evidence="B班作业"))
+    return n.short_code

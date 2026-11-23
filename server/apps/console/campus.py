@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models import Count, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -39,8 +39,34 @@ def tasks(request):
         rows = rows.filter(done_at__isnull=False).order_by("-done_at")
     else:
         rows = rows.filter(done_at__isnull=True, notice__status="active").order_by("due", "pk")
+    if request.GET.get("fragment") == "1":
+        return render(request, "console/task_list.html",
+                      {"rows": rows, "completed": completed, "now": timezone.now()})
+    manage_rows = _manage_pending(request.user)
     return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
-        "push_key": settings.WEB_PUSH_PUBLIC_KEY, "task_view": True, "classes": conversations(request.user)})
+        "push_key": settings.WEB_PUSH_PUBLIC_KEY, "task_view": True, "classes": conversations(request.user),
+        "manage_rows": manage_rows})
+
+
+def _manage_pending(user):
+    """老师/学委待办：管理班级里已过截止时间且仍有人未完成的通知。"""
+    ids = managed_class_ids(user)
+    if not ids:
+        return []
+    from apps.notices.models import Notice, NoticeRevision
+    now = timezone.now()
+    pending_count = Count("assignment", filter=Q(
+        assignment__done_at__isnull=True, assignment__revoked_at__isnull=True))
+    notices = (Notice.objects.filter(classroom_id__in=ids, status=Notice.STATUS_ACTIVE)
+               .annotate(due=Subquery(NoticeRevision.objects.filter(
+                   notice=OuterRef("pk"), revision=OuterRef("current_revision")).values("due_at")[:1]),
+                   title_text=Subquery(NoticeRevision.objects.filter(
+                       notice=OuterRef("pk"), revision=OuterRef("current_revision")).values("title")[:1]),
+                   pending=pending_count)
+               .filter(due__lt=now, pending__gt=0)
+               .select_related("classroom").order_by("due")[:50])
+    return [{"classroom": n.classroom, "classroom_id": n.classroom_id,
+             "notice": n, "title": n.title_text, "pending": n.pending} for n in notices]
 
 
 @login_required

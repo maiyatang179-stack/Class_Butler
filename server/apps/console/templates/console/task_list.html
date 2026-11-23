@@ -1,0 +1,10 @@
+{% for a in rows %}<article class="card notice"><span class="muted">{{ a.classroom.name }} · {{ a.notice.short_code }}</span>
+<h2>{{ a.title }}</h2><p>截止 {{ a.due|date:"m月d日 H:i" }}　
+{% if a.done_at %}已完成{% elif a.due < now %}<b>已逾期</b>{% elif a.nudged_at or a.reminder and a.reminder <= now %}<b>待办提醒</b>{% elif a.ack_at %}已收到{% else %}待确认{% endif %}</p>
+<div class="actions">{% if not a.done_at %}
+<form method="post" action="{% url 'task-receipt' a.pk %}">{% csrf_token %}
+{% if not a.ack_at %}<button class="btn btn-light" name="action" value="ack">确认收到</button>{% else %}<span class="tag tag-warn">已确认</span>{% endif %}
+<button class="btn" name="action" value="done">我已完成</button></form>
+{% else %}<span class="tag tag-ok">已完成</span>{% endif %}
+{% if a.notice.chatmessage %}<a href="{% url 'class-chat' a.classroom_id %}?at={{ a.notice.chatmessage.pk }}#m{{ a.notice.chatmessage.pk }}">查看群内通知</a>{% endif %}</div></article>
+{% empty %}<div class="card">{% if completed %}还没有已完成的事项。{% else %}目前没有待处理的事项。{% endif %}</div>{% endfor %}

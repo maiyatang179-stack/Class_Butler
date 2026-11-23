@@ -36,12 +36,30 @@ def test_monitor_nav_points_to_classes_overview(two_classes, client):
     assert "AI 设置" not in nav
 
 
-def test_admin_nav_shows_ai_settings(two_classes, client, django_user_model):
+def test_admin_sees_ai_settings_on_overview(two_classes, client, django_user_model):
     admin = django_user_model.objects.create_superuser("nav-admin", password="pw")
     client.force_login(admin)
     nav = client.get("/tasks/").content.decode()
-    assert "AI 设置" in nav
+    assert "AI 设置" not in nav, "侧栏不得出现 AI 设置入口"
+    overview = client.get("/classes/").content.decode()
+    assert "AI 设置" in overview, "管理员班级页应显示 AI 设置按钮"
     assert 'href="/classes/"' in nav
+
+
+def test_monitor_overview_has_no_ai_settings(two_classes, client):
+    client.force_login(two_classes.teacher_a)
+    overview = client.get("/classes/").content.decode()
+    assert "AI 设置" not in overview, "学委班级页不显示 AI 设置"
+
+
+def test_sidebar_only_on_chat_pages(two_classes, client):
+    client.force_login(two_classes.user_a)
+    tasks_body = client.get("/tasks/").content.decode()
+    assert 'class="sidebar"' not in tasks_body, "待办页不显示群聊列表栏"
+    classes_body = client.get("/classes/").content.decode()
+    assert 'class="sidebar"' not in classes_body, "班级页不显示群聊列表栏"
+    chat_body = client.get("/chats/").content.decode()
+    assert '<h1>消息</h1>' in chat_body, "消息页显示列表栏且标题为消息"
 
 
 def test_chat_page_uses_in_room_state(two_classes, client):

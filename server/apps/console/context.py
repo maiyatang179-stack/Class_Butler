@@ -13,6 +13,6 @@ def workspace(request):
         "workspace_label": {"tasks": "我的待办", "classes": "班级", "chat": "消息"}[section],
         "workspace_rooms": conversations(request.user),
         "nav_can_manage": managed,
-        "nav_is_admin": request.user.is_superuser,
+
         "nav_is_student_view": not managed,
     }

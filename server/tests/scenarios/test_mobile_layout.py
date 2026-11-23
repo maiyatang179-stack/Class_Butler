@@ -1,9 +1,10 @@
-"""第 3 批第二次返工：手机端与电脑端布局回归。
+"""第 3 批布局回归：手机端三个底部导航页面（待办/消息/班级）。
 
 用 pytest-django 的 live_server fixture 起 HTTP 服务，playwright 在
-390x844 视口下用学生账号打开待办页，断言单列布局（卡片铺满宽度、
-底部标签栏占满视口、无横向滚动）；电脑端 1280x800 断言待办页无
-群聊列表栏、导航栏为窄栏。无浏览器环境时跳过。
+390x844 视口下用学生账号依次打开 /tasks/、/chats/、/my-classes/，
+断言底部导航栏占满视口宽度、页面无横向滚动、每个导航链接右边界
+不超出视口；测试数据含一条 60 字以上的长群消息，用于复现消息
+列表被撑宽的问题。无浏览器环境时跳过。
 """
 
 import pytest
@@ -12,6 +13,12 @@ pytestmark = pytest.mark.django_db
 
 _STUDENT = "campus_student"
 _STUDENT_PW = "pw"
+
+_LONG_TEXT = (
+    "这是一条用于验证手机端布局的超长群聊消息，它包含足够多的字符，"
+    "在没有正确限制列宽与文本省略的情况下会把消息列表这一栏撑到比"
+    "视口更宽，从而把底部导航的班级标签挤出屏幕。"
+)  # 60+ 字
 
 
 def _playwright_available() -> bool:
@@ -33,9 +40,11 @@ _browser = pytest.mark.skipif(not _playwright_available(), reason="当前环境�
 
 @pytest.fixture
 def student_for_layout(two_classes, django_user_model):
+    import uuid
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
+    from apps.console.models import ChatMessage
     from apps.roster.models import Membership, Student
     from apps.workflows.publish_notice import PublishItem, publish_notice
 
@@ -46,12 +55,55 @@ def student_for_layout(two_classes, django_user_model):
     if not Student.objects.filter(web_user=user).exists():
         student = Student.objects.create(student_no="S100", name="布局学生", web_user=user)
         Membership.objects.create(classroom=two_classes.class_a, student=student)
+    ChatMessage.objects.create(
+        classroom=two_classes.class_a, author=two_classes.user_a,
+        text=_LONG_TEXT, request_id=uuid.uuid4())
     publish_notice(
         classroom=two_classes.class_a, author=two_classes.user_a,
         item=PublishItem(title="布局测试事项", audience_type="class", audience_label="",
                          due_at=datetime(2026, 11, 30, 18, tzinfo=ZoneInfo("Asia/Shanghai")),
                          remind_before_minutes=60, evidence="布局测试事项"))
     return user
+
+
+def _login(page, url):
+    page.goto(url + "/", wait_until="domcontentloaded")
+    page.wait_for_selector('input[name="username"]', timeout=15000)
+    page.fill('input[name="username"]', _STUDENT)
+    page.fill('input[name="password"]', _STUDENT_PW)
+    page.click("form button")
+    page.wait_for_load_state("domcontentloaded")
+
+
+def _assert_bottom_nav(page):
+    rail = page.query_selector(".rail")
+    assert rail is not None, "应存在底部导航栏"
+    rail_width = rail.bounding_box()["width"]
+    assert rail_width == 390, f"底部导航栏应占满视口宽度，实际 {rail_width}"
+    for link in rail.query_selector_all("a"):
+        right = link.bounding_box()["x"] + link.bounding_box()["width"]
+        assert right <= 390, f"导航链接右边界超出视口：{right}"
+    overflow = page.evaluate(
+        "() => document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow == 0, f"页面不应有横向滚动，超出 {overflow}px"
+
+
+@_browser
+@pytest.mark.parametrize("path", ["/tasks/", "/chats/", "/my-classes/"],
+                         ids=["tasks", "chats", "my-classes"])
+def test_mobile_bottom_nav_pages(live_server, student_for_layout, path):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        page = ctx.new_page()
+        _login(page, live_server.url)
+        page.goto(live_server.url + path, wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+        _assert_bottom_nav(page)
+        ctx.close()
+        browser.close()
 
 
 @_browser
@@ -62,12 +114,7 @@ def test_mobile_layout_single_column(live_server, student_for_layout):
         browser = p.chromium.launch()
         ctx = browser.new_context(viewport={"width": 390, "height": 844})
         page = ctx.new_page()
-        page.goto(live_server.url + "/", wait_until="domcontentloaded")
-        page.wait_for_selector('input[name="username"]', timeout=15000)
-        page.fill('input[name="username"]', _STUDENT)
-        page.fill('input[name="password"]', _STUDENT_PW)
-        page.click("form button")
-        page.wait_for_load_state("domcontentloaded")
+        _login(page, live_server.url)
         page.goto(live_server.url + "/tasks/", wait_until="domcontentloaded")
         page.wait_for_timeout(500)
 
@@ -75,15 +122,6 @@ def test_mobile_layout_single_column(live_server, student_for_layout):
         assert card is not None, "应存在待办卡片"
         card_width = card.bounding_box()["width"]
         assert card_width >= 330, f"手机端卡片宽度应不小于 330px，实际 {card_width}"
-
-        rail = page.query_selector(".rail")
-        assert rail is not None, "应存在底部导航栏"
-        rail_width = rail.bounding_box()["width"]
-        assert rail_width == 390, f"底部导航栏应占满视口宽度，实际 {rail_width}"
-
-        overflow = page.evaluate(
-            "() => document.documentElement.scrollWidth - window.innerWidth")
-        assert overflow == 0, f"页面不应有横向滚动，超出 {overflow}px"
         ctx.close()
         browser.close()
 
@@ -96,12 +134,7 @@ def test_desktop_layout_two_columns(live_server, student_for_layout):
         browser = p.chromium.launch()
         ctx = browser.new_context(viewport={"width": 1280, "height": 800})
         page = ctx.new_page()
-        page.goto(live_server.url + "/", wait_until="domcontentloaded")
-        page.wait_for_selector('input[name="username"]', timeout=15000)
-        page.fill('input[name="username"]', _STUDENT)
-        page.fill('input[name="password"]', _STUDENT_PW)
-        page.click("form button")
-        page.wait_for_load_state("domcontentloaded")
+        _login(page, live_server.url)
         page.goto(live_server.url + "/tasks/", wait_until="domcontentloaded")
         page.wait_for_timeout(500)
 

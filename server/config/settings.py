@@ -126,6 +126,8 @@ SESSION_COOKIE_SECURE = _env("SESSION_COOKIE_SECURE", "0") == "1"
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 CSRF_FAILURE_VIEW = "apps.console.views.csrf_failure"
 
+# API Key 加密密钥：与 SECRET_KEY 解耦，仅存在本机 .env，禁止入库或输出。
+MODEL_KEY_ENCRYPTION_KEY = _env("MODEL_KEY_ENCRYPTION_KEY")
 
 # Web 与 worker 使用同一个本机配置；部署时显式环境变量优先。
 MODEL_BASE_URL = _env("MODEL_BASE_URL")

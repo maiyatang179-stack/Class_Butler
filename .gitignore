@@ -15,5 +15,8 @@ db.sqlite3
 gateway_journal.sqlite3
 *.sqlite3-journal
 
+# Agent 工作目录（不得入库）
+.codeartsdoer/
+
 # IDE
 .idea/

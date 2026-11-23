@@ -189,7 +189,7 @@ def notice_action(request, class_id, code):
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "remind":
-        notice.assignment_set.filter(notice__status="active", done_at__isnull=True, revoked_at__isnull=True).update(nudged_at=timezone.now())
+        notice.assignment_set.filter(done_at__isnull=True, revoked_at__isnull=True).update(nudged_at=timezone.now())
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "close":

@@ -103,6 +103,28 @@ def test_student_todo_shows_empty_state_for_manage(two_classes, client, django_u
     assert "需要我处理" not in body, "纯学生不显示管理区块"
 
 
+def test_tasks_page_has_view_tabs(two_classes, client):
+    client.force_login(two_classes.user_a)
+    body = client.get("/tasks/").content.decode()
+    assert 'href="/tasks/?view=pending"' in body, "须有待处理标签链接"
+    assert 'href="/tasks/?view=done"' in body, "须有已完成标签链接"
+
+
+def test_done_view_returns_only_completed(two_classes, client, django_user_model):
+    user = _student(django_user_model, two_classes, "tab-student")
+    notice = _publish(two_classes, two_classes.user_a, "标签页测试",
+                      datetime(2026, 11, 30, 18, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assignment = notice.assignment_set.get(student__web_user=user)
+    client.force_login(user)
+    pending_body = client.get("/tasks/?view=pending").content.decode()
+    assert "标签页测试" in pending_body
+    client.post(f"/tasks/{assignment.pk}/receipt/", {"action": "done"})
+    done_body = client.get("/tasks/?view=done").content.decode()
+    assert "标签页测试" in done_body
+    pending_body = client.get("/tasks/?view=pending").content.decode()
+    assert "标签页测试" not in pending_body, "完成后待处理视图不再显示"
+
+
 def test_dual_identity_sees_both_sections(two_classes, client, django_user_model, overdue_notice):
     """B 班学生 + A 班老师：上下两个区块都显示。"""
     user = django_user_model.objects.create_user("dual-user", password="pw")

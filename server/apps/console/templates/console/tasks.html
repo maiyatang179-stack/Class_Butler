@@ -26,7 +26,8 @@ async function devicePush(enable){
 }
 document.getElementById('push-toggle').onclick=function(){devicePush(this.dataset.on!=='1')};
 </script>{% endif %}
-{% if rows or not manage_rows %}<h2>我的任务</h2>{% endif %}
+{% if rows or not manage_rows %}<h2>我的任务</h2>
+<nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="/tasks/?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="/tasks/?view=done">已完成</a></nav>{% endif %}
 <div id="task-list" data-view="{% if completed %}done{% else %}pending{% endif %}">
 {% include "console/task_list.html" %}
 </div>

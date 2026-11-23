@@ -38,6 +38,7 @@ forbidden_modules = [
     "apps.delivery",
     "apps.interpretation",
     "apps.workflows",
+    "apps.chat",
     "apps.console",
 ]
 
@@ -49,6 +50,7 @@ forbidden_modules = [
     "apps.delivery",
     "apps.interpretation",
     "apps.workflows",
+    "apps.chat",
     "apps.console",
 ]
 
@@ -81,3 +83,8 @@ name = "workflows 不依赖入口层"
 type = "forbidden"
 source_modules = ["apps.workflows"]
 forbidden_modules = ["apps.console"]
+[[tool.importlinter.contracts]]
+name = "chat 不依赖编排与入口"
+type = "forbidden"
+source_modules = ["apps.chat"]
+forbidden_modules = ["apps.workflows", "apps.console"]

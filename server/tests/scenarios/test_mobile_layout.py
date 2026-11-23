@@ -44,7 +44,7 @@ def student_for_layout(two_classes, django_user_model):
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from apps.console.models import ChatMessage
+    from apps.chat.models import ChatMessage
     from apps.roster.models import Membership, Student
     from apps.workflows.publish_notice import PublishItem, publish_notice
 

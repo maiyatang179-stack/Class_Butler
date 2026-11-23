@@ -73,6 +73,7 @@ INSTALLED_APPS = [
     "apps.delivery",
     "apps.interpretation",
     "apps.workflows",
+    "apps.chat",
     "apps.console",
 
 ]

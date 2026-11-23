@@ -3,8 +3,8 @@ import uuid
 import pytest
 from django.utils import timezone
 
+from apps.chat.models import ChatMessage
 from apps.console.assistant import process_requests, update_followups
-from apps.console.models import ChatMessage
 from apps.interpretation.models import ModelConfiguration
 
 pytestmark = pytest.mark.django_db

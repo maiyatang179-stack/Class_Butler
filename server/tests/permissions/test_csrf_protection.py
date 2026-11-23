@@ -2,7 +2,7 @@
 
 import pytest
 
-from apps.console.models import ChatMessage
+from apps.chat.models import ChatMessage
 
 pytestmark = pytest.mark.django_db
 

@@ -69,8 +69,8 @@ def test_chat_request_records_unconfigured_hint(two_classes, settings, monkeypat
 
     from django.test import override_settings
 
+    from apps.chat.models import ChatMessage
     from apps.console.assistant import process_requests
-    from apps.console.models import ChatMessage
 
     monkeypatch.setattr("apps.interpretation.providers.http_model.get_provider",
                         lambda: type("P", (), {"extract": staticmethod(lambda req: None)})())

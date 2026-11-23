@@ -9,21 +9,17 @@ from apps.interpretation.schemas import ExtractRequest
 
 
 def current():
-    base, model, key, timeout, structured = active_configuration()
-    row = ModelConfiguration.objects.filter(pk=1).first()
-    needs_rekey = bool(row and row.encrypted_key and not key)
-    return ({"base_url": base, "model": model, "timeout": timeout, "structured": structured},
-            bool(key), needs_rekey)
+    config = active_configuration()
+    return config, bool(config.api_key)
 
 
 def configure(data, test=False):
-    base, model, key, timeout, structured = active_configuration()
-    row = ModelConfiguration.objects.filter(pk=1).first()
-    if row and row.encrypted_key and not key and not data["api_key"]:
+    config = active_configuration()
+    if config.needs_rekey and not data["api_key"]:
         raise ValueError(RECONFIGURE_MESSAGE)
-    if data["base_url"].rstrip("/") != base.rstrip("/") and not data["api_key"]:
+    if data["base_url"].rstrip("/") != config.base_url.rstrip("/") and not data["api_key"]:
         raise ValueError("更换服务地址时请重新输入对应 API Key")
-    key = data["api_key"] or key
+    key = data["api_key"] or config.api_key
     if not key:
         raise ValueError("请输入 API Key")
     fernet = cipher()

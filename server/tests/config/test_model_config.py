@@ -1,4 +1,4 @@
-"""S2 API Key 独立加密：MODEL_KEY_ENCRYPTION_KEY 加解密、失败受控、不与 SECRET_KEY 关联。"""
+"""S2 API Key 独立加密：ModelConfig dataclass、独立密钥加解密、失败受控、不与 SECRET_KEY 关联。"""
 
 import base64
 import hashlib
@@ -57,9 +57,10 @@ def test_save_and_decrypt_roundtrip(settings):
     configure(_configure_form(api_key="roundtrip-secret"))
     row = ModelConfiguration.objects.get(pk=1)
     assert row.encrypted_key != "roundtrip-secret"
-    base, model, key, timeout, structured = active_configuration()
-    assert key == "roundtrip-secret"
-    assert base == "https://example.com/v1"
+    config = active_configuration()
+    assert config.api_key == "roundtrip-secret"
+    assert config.base_url == "https://example.com/v1"
+    assert config.needs_rekey is False
 
 
 def test_legacy_data_encrypted_with_secret_key_cannot_be_decrypted(settings):
@@ -68,11 +69,11 @@ def test_legacy_data_encrypted_with_secret_key_cannot_be_decrypted(settings):
     legacy = Fernet(base64.urlsafe_b64encode(
         hashlib.sha256(b"unit-secret-key-for-settings").digest())).encrypt(b"old-key").decode()
     _save_row(legacy)
-    base, model, key, timeout, structured = active_configuration()
-    assert key == ""
-    _, has_key, needs_rekey = current()
+    config = active_configuration()
+    assert config.api_key == ""
+    assert config.needs_rekey is True
+    _, has_key = current()
     assert has_key is False
-    assert needs_rekey is True
 
 
 def test_decrypt_failure_falls_back_without_crash(settings):
@@ -115,3 +116,11 @@ def test_saved_key_not_readable_from_env_file_only(settings):
     configure(_configure_form(api_key="hidden-key-material"))
     row = ModelConfiguration.objects.get(pk=1)
     assert "hidden-key-material" not in row.encrypted_key
+
+
+def test_active_configuration_queries_database_once(settings, django_assert_num_queries):
+    settings.MODEL_KEY_ENCRYPTION_KEY = VALID_KEY
+    configure(_configure_form(api_key="query-count-secret"))
+    with django_assert_num_queries(1):
+        config = active_configuration()
+    assert config.api_key == "query-count-secret"

@@ -16,18 +16,19 @@ from django.views.decorators.http import require_POST
 
 from apps.console.models import ChatMessage
 from apps.roster.models import Classroom, Membership
-from apps.roster.selectors import authorized_class_ids, get_authorized_class
+from apps.roster.permissions import managed_class_ids
+from apps.roster.selectors import get_authorized_class
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
 from apps.workflows.web_notices import current_revisions, personal, preview, with_revision
 
 
 def home(user):
-    return redirect("console-overview" if authorized_class_ids(user) else "my-tasks")
+    return redirect("console-overview" if managed_class_ids(user) else "my-tasks")
 
 
 def visible_rooms(user):
     joined = Membership.objects.filter(student__web_user=user, active=True).values("classroom_id")
-    return Classroom.objects.filter(Q(id__in=authorized_class_ids(user)) | Q(id__in=joined)).order_by("name", "pk")
+    return Classroom.objects.filter(Q(id__in=managed_class_ids(user)) | Q(id__in=joined)).order_by("name", "pk")
 
 
 @login_required
@@ -74,7 +75,7 @@ def rooms(request):
 @login_required
 def chat(request, class_id):
     room = get_object_or_404(visible_rooms(request.user), pk=class_id)
-    manager = class_id in authorized_class_ids(request.user)
+    manager = class_id in managed_class_ids(request.user)
     if request.method == "POST":
         text = request.POST.get("text", "").strip()
         try:

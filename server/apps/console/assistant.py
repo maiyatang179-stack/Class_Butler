@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.console.campus import PublicationForm
 from apps.console.models import ChatMessage
 from apps.roster.models import Classroom, GroupPlan
-from apps.roster.selectors import authorized_class_ids
+from apps.roster.permissions import can_publish
 from apps.workflows.publish_notice import PublishItem, publish_notice
 from apps.workflows.web_notices import preview
 
@@ -30,7 +30,7 @@ def process_requests():
                 message = ChatMessage.objects.select_for_update().get(pk=pk, processing_until=lease)
                 if message.notice_id:
                     continue
-                if message.classroom_id not in authorized_class_ids(message.author):
+                if not can_publish(message.author, message.classroom):
                     data = {"question": "当前账号已失去本班发布权限。"}
                 elif form.is_valid():
                     Classroom.objects.select_for_update().get(pk=message.classroom_id)

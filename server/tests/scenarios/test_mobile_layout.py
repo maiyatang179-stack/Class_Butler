@@ -145,3 +145,73 @@ def test_desktop_layout_two_columns(live_server, student_for_layout):
         assert rail_width < 100, f"电脑端导航栏应为窄栏（<100px），实际 {rail_width}"
         ctx.close()
         browser.close()
+
+@_browser
+def test_mobile_chats_assistant_row_fully_visible(live_server, student_for_layout):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        page = ctx.new_page()
+        _login(page, live_server.url)
+        page.goto(live_server.url + "/chats/", wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+
+        row = page.query_selector(".assistant-row")
+        assert row is not None, "消息页应置顶显示班务助手"
+        box = row.bounding_box()
+        assert box["x"] >= 0, f"班务助手行不应超出左边界，实际 {box['x']}"
+        assert box["x"] + box["width"] <= 390, (
+            f"班务助手行右边界应不超出视口，实际 {box['x'] + box['width']}"
+        )
+        assert box["y"] >= 0 and box["y"] + box["height"] <= 844, (
+            f"班务助手行应完整显示在屏幕内，实际 {box}"
+        )
+        ctx.close()
+        browser.close()
+
+
+@_browser
+def test_mobile_assistant_inbox_hides_bottom_nav(live_server, student_for_layout):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        page = ctx.new_page()
+        _login(page, live_server.url)
+        page.goto(live_server.url + "/messages/assistant/", wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+
+        rail = page.query_selector(".rail")
+        assert rail is None or rail.bounding_box() is None, "私聊页应隐藏底部标签栏"
+        back = page.query_selector(".thread-head .back")
+        assert back is not None, "私聊页左上角应有返回按钮"
+        assert back.is_visible(), "返回按钮应可见"
+        overflow = page.evaluate(
+            "() => document.documentElement.scrollWidth - window.innerWidth")
+        assert overflow == 0, f"私聊页不应有横向滚动，超出 {overflow}px"
+        ctx.close()
+        browser.close()
+
+@_browser
+def test_desktop_assistant_inbox_two_panes(live_server, student_for_layout):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        page = ctx.new_page()
+        _login(page, live_server.url)
+        page.goto(live_server.url + "/messages/assistant/", wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+
+        sidebar = page.query_selector(".sidebar")
+        assert sidebar is not None and sidebar.is_visible(), "电脑端私聊页左侧应有消息列表"
+        rail = page.query_selector(".rail")
+        assert rail is not None
+        rail_width = rail.bounding_box()["width"]
+        assert rail_width < 100, f"电脑端导航栏应为窄栏（<100px），实际 {rail_width}"
+        ctx.close()
+        browser.close()

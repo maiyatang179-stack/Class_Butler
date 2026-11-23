@@ -22,8 +22,7 @@ def test_choices_close_and_preserve_task_snapshot(two_classes, django_user_model
     plan = GroupPlan.objects.get(classroom=room, active=True)
     change_groups(user, room.pk, {"action": "join", "plan_id": plan.pk, "group_name": "甲组"})
     item = PublishItem("报告", "group", "甲组", timezone.now()+timedelta(days=1), 60, "报告")
-    notice = publish_notice(classroom_id=room.pk, bot=None, sender_key=owner.username,
-                            source_event=None, item=item, web_user=owner)
+    notice = publish_notice(classroom=room, author=owner, item=item)
     assert notice.noticerevision_set.get(revision=1).group_plan_id == plan.pk
     change_groups(owner, room.pk, {"action": "lock", "plan_id": plan.pk})
     with pytest.raises(ValueError):

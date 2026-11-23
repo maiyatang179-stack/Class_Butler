@@ -61,8 +61,7 @@ class TestCrossClassIsolation:
         from apps.workflows.publish_notice import PublishItem
         from apps.workflows.publish_notice import publish_notice as do_publish
 
-        do_publish(classroom_id=two_classes.class_b.id, bot=None,
-                   sender_key=two_classes.user_b.username, source_event=None, web_user=two_classes.user_b,
+        do_publish(classroom=two_classes.class_b, author=two_classes.user_b,
                    item=PublishItem(title="跨班隔离通知", audience_type="class", audience_label="",
                                     due_at=datetime(2026, 11, 28, 18, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
                                     remind_before_minutes=60, evidence="测试"))

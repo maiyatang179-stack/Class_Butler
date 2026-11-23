@@ -37,8 +37,7 @@ def process_requests():
                     current_plan = GroupPlan.objects.filter(classroom_id=message.classroom_id, active=True).values_list("pk", flat=True).first()
                     if form.cleaned_data["audience_type"] == "group" and current_plan != data.get("group_plan_id"):
                         raise ValueError("分组在解析期间已变更，请刷新后重试")
-                    message.notice = publish_notice(classroom_id=message.classroom_id, bot=None,
-                        sender_key=message.author.username, source_event=None, web_user=message.author,
+                    message.notice = publish_notice(classroom=message.classroom, author=message.author,
                         item=PublishItem(**form.cleaned_data, evidence=message.text))
                     message.assistant_reply = "通知已发布，我会跟进收到与完成情况，并提醒未完成的同学。"
                 else:

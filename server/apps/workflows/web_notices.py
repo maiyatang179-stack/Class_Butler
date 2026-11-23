@@ -6,8 +6,13 @@ from apps.interpretation.providers.http_model import get_provider
 from apps.interpretation.schemas import ExtractRequest
 from apps.notices.models import Assignment, NoticeRevision
 from apps.roster.models import GroupPlan, Membership
-from apps.workflows.notification_agent import choose_reminder, explicit_notice, prepare
-from apps.workflows.process_event import known_groups, parse_command
+from apps.workflows.notification_agent import (
+    choose_reminder,
+    explicit_notice,
+    known_groups,
+    parse_command,
+    prepare,
+)
 
 
 def personal(user):

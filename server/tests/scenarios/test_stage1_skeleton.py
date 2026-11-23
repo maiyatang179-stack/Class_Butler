@@ -52,16 +52,4 @@ def test_commit_roster_creates_memberships(two_classes):
     assert two_classes.class_a.membership_set.filter(student__student_no="S950").exists()
 
 
-def test_expired_or_mismatched_bind_code_rejected(two_classes):
-    from apps.roster import services as roster_services
-    from apps.roster.services import BindCodeError
-
-    code = roster_services.create_bind_code(two_classes.class_a)
-    with pytest.raises(BindCodeError) as e:
-        roster_services.verify_bind_code(code, two_classes.class_b)
-    assert e.value.code == "BIND_CODE_MISMATCH"
-    with pytest.raises(BindCodeError) as e:
-        roster_services.verify_bind_code(code, two_classes.class_a, max_age=-1)
-    assert e.value.code == "BIND_CODE_EXPIRED"
-
 

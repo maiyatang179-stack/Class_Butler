@@ -137,6 +137,26 @@ def test_manager_without_membership_sees_only_manage_section(two_classes, client
     assert "需要我处理" in body
 
 
+def test_fragment_carries_data_version(two_classes, client, django_user_model):
+    user = _student(django_user_model, two_classes, "ver-student")
+    _publish(two_classes, two_classes.user_a, "版本号测试",
+             datetime(2026, 11, 30, 18, tzinfo=ZoneInfo("Asia/Shanghai")))
+    client.force_login(user)
+    body1 = client.get("/tasks/?fragment=1").content.decode()
+    assert 'data-version="' in body1, "片段须携带 data-version"
+
+    assignment = None
+    from apps.notices.models import Assignment
+
+    assignment = Assignment.objects.get(student__web_user=user)
+    client.post(f"/tasks/{assignment.pk}/receipt/", {"action": "done"})
+    body2 = client.get("/tasks/?view=done&fragment=1").content.decode()
+    assert 'data-version="' in body2
+    version1 = body1.split('data-version="')[1].split('"')[0]
+    version2 = body2.split('data-version="')[1].split('"')[0]
+    assert version1 != version2, "回执变化后版本号必须变化"
+
+
 def test_dual_identity_sees_both_sections(two_classes, client, django_user_model, overdue_notice):
     """B 班学生 + A 班老师：上下两个区块都显示。"""
     user = django_user_model.objects.create_user("dual-user", password="pw")

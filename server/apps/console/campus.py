@@ -32,6 +32,16 @@ def visible_rooms(user):
     return Classroom.objects.filter(Q(id__in=managed_class_ids(user)) | Q(id__in=joined)).order_by("name", "pk")
 
 
+def _tasks_version(rows) -> str:
+    """列表版本号：本批任务最新的回执/催办/通知更新时间，供局部刷新比对。"""
+    latest = None
+    for a in rows:
+        for ts in (a.ack_at, a.done_at, a.nudged_at, a.notice.updated_at):
+            if ts and (latest is None or ts > latest):
+                latest = ts
+    return latest.isoformat() if latest else "empty"
+
+
 @login_required
 def tasks(request):
     rows = with_revision(personal(request.user)).select_related("classroom", "notice", "notice__chatmessage")
@@ -41,8 +51,10 @@ def tasks(request):
     else:
         rows = rows.filter(done_at__isnull=True, notice__status="active").order_by("due", "pk")
     if request.GET.get("fragment") == "1":
+        row_list = list(rows)
         return render(request, "console/task_list.html",
-                      {"rows": rows, "completed": completed, "now": timezone.now()})
+                      {"rows": row_list, "completed": completed, "now": timezone.now(),
+                       "data_version": _tasks_version(row_list)})
     manage_rows = overdue_notices_for(request.user)
     has_membership = Membership.objects.filter(
         student__web_user=request.user, active=True).exists()
@@ -50,7 +62,8 @@ def tasks(request):
     return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
         "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
         "task_view": True, "classes": conversations(request.user),
-        "manage_rows": manage_rows, "has_membership": has_membership, "is_manager": is_manager})
+        "manage_rows": manage_rows, "has_membership": has_membership, "is_manager": is_manager,
+        "data_version": _tasks_version(rows)})
 
 
 @login_required

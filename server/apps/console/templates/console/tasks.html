@@ -45,13 +45,22 @@ document.getElementById('push-toggle').onclick=function(){devicePush(this.datase
  const box=document.getElementById('task-list');
  if(!box) return;
  const view=box.dataset.view;
+ let mouseDown=false;
+ box.addEventListener('mousedown',()=>{mouseDown=true});
+ addEventListener('mouseup',()=>{mouseDown=false});
  setInterval(async()=>{
-  if(document.hidden) return;
+  if(document.hidden || mouseDown) return;
+  if(box.contains(document.activeElement) && document.activeElement!==document.body) return;
   try{
    const r=await fetch(`/tasks/?view=${view}&fragment=1`,{headers:{'X-Requested-With':'fetch'}});
    if(!r.ok) return;
-   const html=await r.text();
-   if(html.trim() && html!==box.innerHTML) box.innerHTML=html;
+   const text=await r.text();
+   const template=document.createElement('template');
+   template.innerHTML=text;
+   const fresh=template.content.firstElementChild;
+   if(!fresh) return;
+   if(fresh.dataset.version===box.firstElementChild.dataset.version) return;
+   box.replaceChildren(fresh);
   }catch(e){}
  },30000);
 })();

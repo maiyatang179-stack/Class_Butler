@@ -203,6 +203,23 @@ def test_revise_appends_group_system_message(two_classes, class_a_students):
     assert system.text == "【物流一班｜WL-001】通知已修改：事项改为「提交实验报告」。"
 
 
+def test_revise_remind_only_sends_no_private_or_group_message(two_classes, class_a_students):
+    notice = _publish(two_classes)
+    dm_before = DirectMessage.objects.count()
+    chat_before = ChatMessage.objects.filter(classroom=two_classes.class_a).count()
+    revise_notice(
+        notice_id=notice.id,
+        actor=two_classes.user_a.username,
+        actor_user=two_classes.user_a,
+        changes={},
+        remind_before_minutes=30,
+    )
+    notice.refresh_from_db()
+    assert notice.current_revision == 2
+    assert DirectMessage.objects.count() == dm_before
+    assert ChatMessage.objects.filter(classroom=two_classes.class_a).count() == chat_before
+
+
 def test_cancel_sends_cancel_only_to_pending_students(two_classes, class_a_students, django_user_model):
     from django.contrib.auth.models import User
 

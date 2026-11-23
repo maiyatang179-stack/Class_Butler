@@ -38,7 +38,8 @@ def render_notice_text(notice) -> str:
     return f"{_prefix(notice)}{_revision_text(notice)}"
 
 
-def render_change_text(notice) -> str:
+def render_change_text(notice) -> str | None:
+    """生成 change 文案；标题与截止时间均未变化时返回 None，调用方应跳过投递。"""
     new = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision)
     old = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision - 1)
     parts = []
@@ -47,6 +48,8 @@ def render_change_text(notice) -> str:
     if new.due_at != old.due_at:
         local = _format_local(new.due_at, notice.classroom.timezone)
         parts.append(f"截止时间改为 {local}")
+    if not parts:
+        return None
     return f"{_prefix(notice)}通知已修改：" + "；".join(parts) + "。"
 
 

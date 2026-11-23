@@ -65,15 +65,16 @@ def revise_notice(
         notice.save(update_fields=["current_revision", "updated_at"])
 
         change_text = render_change_text(notice)
-        notify_students(notice=notice, kind="change", text=change_text)
-        ChatMessage.objects.create(
-            classroom=notice.classroom,
-            author=actor_user,
-            text=change_text,
-            is_request=False,
-            notice=None,
-            request_id=uuid.uuid4(),
-        )
+        if change_text is not None:
+            notify_students(notice=notice, kind="change", text=change_text)
+            ChatMessage.objects.create(
+                classroom=notice.classroom,
+                author=actor_user,
+                text=change_text,
+                is_request=False,
+                notice=None,
+                request_id=uuid.uuid4(),
+            )
 
         AuditEvent.objects.create(
             actor=actor,

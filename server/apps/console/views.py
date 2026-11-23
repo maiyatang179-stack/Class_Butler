@@ -15,7 +15,7 @@ from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportFor
 from apps.console.models import PushDevice
 from apps.roster.csv_import import RosterFormatError, commit_roster, parse_roster_csv
 from apps.roster.models import Membership
-from apps.roster.permissions import can_manage_class, can_publish, can_remind
+from apps.roster.permissions import can_manage_class, can_remind
 from apps.workflows import class_actions
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
@@ -130,7 +130,8 @@ def notice_detail(request, class_id, code):
             "revisions": data["revisions"],
             "assignments": data["assignments"],
             "counts": data["counts"],
-            "can_publish": can_publish(request.user, classroom),
+            "can_manage": can_manage_class(request.user, classroom),
+            "can_remind": can_remind(request.user, classroom),
         },
     )
 

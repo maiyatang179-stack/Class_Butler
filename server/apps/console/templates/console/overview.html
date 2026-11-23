@@ -1,6 +1,6 @@
 {% extends "console/base.html" %}{% block content %}
 <h1>我管理的班级</h1>
-{% if request.user.is_superuser %}
+{% if is_admin %}
 <p class="actions"><a class="btn" href="{% url 'ai-settings' %}">AI 设置</a></p>
 {% endif %}
 <div class="grid">{% for c in classes %}<article class="card"><h2>{{ c.name }}</h2>

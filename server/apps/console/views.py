@@ -15,7 +15,7 @@ from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportFor
 from apps.console.models import PushDevice
 from apps.roster.csv_import import RosterFormatError, commit_roster, parse_roster_csv
 from apps.roster.models import Membership
-from apps.roster.permissions import can_manage_class, can_remind
+from apps.roster.permissions import can_manage_class, can_remind, is_admin
 from apps.workflows import class_actions
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
@@ -51,7 +51,8 @@ def overview(request):
     classes = classes.annotate(open_tasks=Count("assignment", filter=Q(
         assignment__done_at__isnull=True, assignment__revoked_at__isnull=True, assignment__notice__status="active"
     )))
-    return render(request, "console/overview.html", {"classes": classes})
+    return render(request, "console/overview.html",
+                  {"classes": classes, "is_admin": is_admin(request.user)})
 
 
 @login_required

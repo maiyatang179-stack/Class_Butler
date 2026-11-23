@@ -28,14 +28,15 @@ async function devicePush(enable){
 document.getElementById('push-toggle').onclick=function(){devicePush(this.dataset.on!=='1')};
 </script>{% endif %}
 <h2>我的任务</h2>
-<nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="/tasks/?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="/tasks/?view=done">已完成</a></nav>
-<div id="task-list" data-view="{% if completed %}done{% else %}pending{% endif %}">
+<nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="{% url 'my-tasks' %}?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="{% url 'my-tasks' %}?view=done">已完成</a></nav>
+<div id="task-list" data-view="{% if completed %}done{% else %}pending{% endif %}" data-url="{% url 'my-tasks' %}">
 {% include "console/task_list.html" %}
 </div>
 <script>
 (function(){
  const box=document.getElementById('task-list');
  if(!box) return;
+ const base=box.dataset.url;
  const view=box.dataset.view;
  let mouseDown=false;
  box.addEventListener('mousedown',()=>{mouseDown=true});
@@ -44,7 +45,7 @@ document.getElementById('push-toggle').onclick=function(){devicePush(this.datase
   if(document.hidden || mouseDown) return;
   if(box.contains(document.activeElement) && document.activeElement!==document.body) return;
   try{
-   const r=await fetch(`/tasks/?view=${view}&fragment=1`,{headers:{'X-Requested-With':'fetch'}});
+   const r=await fetch(`${base}?view=${view}&fragment=1`,{headers:{'X-Requested-With':'fetch'}});
    if(!r.ok) return;
    const text=await r.text();
    const template=document.createElement('template');

@@ -23,7 +23,7 @@ class Notice(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
     current_revision = models.IntegerField(default=0)
     created_by = models.CharField(max_length=128, blank=True)
-    source_event = models.ForeignKey("delivery.InboxEvent", on_delete=models.PROTECT, null=True, blank=True)
+
     pending_questions = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

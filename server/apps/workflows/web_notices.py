@@ -3,7 +3,7 @@ from django.utils import timezone
 
 from apps.interpretation.configuration import AI_UNCONFIGURED_MESSAGE, active_configuration
 from apps.interpretation.providers.http_model import get_provider
-from apps.interpretation.schemas import ExtractRequest
+from apps.interpretation.schemas import ExtractRequest, degraded_result, validate_result
 from apps.notices.models import Assignment, NoticeRevision
 from apps.roster.models import GroupPlan, Membership
 from apps.workflows.notification_agent import (
@@ -35,8 +35,13 @@ def preview(text, room, sent_at):
         config = active_configuration()
         if not config.ready:
             return {"question": AI_UNCONFIGURED_MESSAGE}
-        parsed = get_provider().extract(ExtractRequest(text=text, sent_at=sent_at, timezone=room.timezone,
-                                                       known_groups=known_groups(room)))
+        request = ExtractRequest(text=text, sent_at=sent_at, timezone=room.timezone,
+                                 known_groups=known_groups(room))
+        try:
+            parsed = get_provider().extract(request)
+            parsed = validate_result(request, parsed)
+        except Exception:
+            parsed = degraded_result("模型调用异常或输出未通过校验")
         if parsed.intent != "publish" or len(parsed.items) != 1:
             return {"question": " ".join(parsed.questions) or "请每次确认一个事项，并核对对象和时间。"}
         item = parsed.items[0]

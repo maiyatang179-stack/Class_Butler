@@ -39,7 +39,6 @@ forbidden_modules = [
     "apps.interpretation",
     "apps.workflows",
     "apps.console",
-    "apps.gateway_api",
 ]
 
 [[tool.importlinter.contracts]]
@@ -51,18 +50,6 @@ forbidden_modules = [
     "apps.interpretation",
     "apps.workflows",
     "apps.console",
-    "apps.gateway_api",
-]
-
-[[tool.importlinter.contracts]]
-name = "delivery 不依赖解析与入口层"
-type = "forbidden"
-source_modules = ["apps.delivery"]
-forbidden_modules = [
-    "apps.interpretation",
-    "apps.workflows",
-    "apps.console",
-    "apps.gateway_api",
 ]
 
 [[tool.importlinter.contracts]]
@@ -75,7 +62,6 @@ forbidden_modules = [
     "apps.delivery",
     "apps.workflows",
     "apps.console",
-    "apps.gateway_api",
 ]
 
 [[tool.importlinter.contracts]]
@@ -88,25 +74,10 @@ forbidden_modules = [
     "apps.notices",
     "apps.delivery",
     "apps.interpretation",
-    "apps.gateway_api",
-]
-
-[[tool.importlinter.contracts]]
-name = "gateway_api 只调 workflows"
-type = "forbidden"
-# 入口通过 workflows 访问业务域；禁止入口直接越层导入。
-allow_indirect_imports = true
-source_modules = ["apps.gateway_api"]
-forbidden_modules = [
-    "apps.roster",
-    "apps.notices",
-    "apps.delivery",
-    "apps.interpretation",
-    "apps.console",
 ]
 
 [[tool.importlinter.contracts]]
 name = "workflows 不依赖入口层"
 type = "forbidden"
 source_modules = ["apps.workflows"]
-forbidden_modules = ["apps.console", "apps.gateway_api"]
+forbidden_modules = ["apps.console"]

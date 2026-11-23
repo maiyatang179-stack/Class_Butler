@@ -1,15 +1,12 @@
-"""发布事务：锁定草稿与来源事件，验证授权与收件人，同事务写通知、快照、任务与审计。"""
+"""发布事务：验证授权与收件人，同事务写通知、快照、任务与审计。"""
 
 from dataclasses import dataclass
 from datetime import timedelta
 
 from django.db import transaction
-from django.utils import timezone
 
-from apps.delivery.models import Issue, OutboundJob
 from apps.notices.models import Assignment, Notice, NoticeRevision
-from apps.notices.services import render_ack_text, render_dm_text
-from apps.roster.models import AuditEvent, ClassRole, Classroom, ContactBinding, GroupPlan, Membership
+from apps.roster.models import AuditEvent, ClassRole, Classroom, GroupPlan, Membership
 
 
 class PublishError(Exception):
@@ -29,23 +26,14 @@ class PublishItem:
     evidence: str
 
 
-def _contact_key_for(bot, student) -> str | None:
-    binding = ContactBinding.objects.filter(
-        bot=bot, student=student, status=ContactBinding.STATUS_VERIFIED
-    ).first()
-    return binding.contact_key if binding else None
-
-
-def publish_notice(*, classroom_id, bot, sender_key, source_event, item: PublishItem, web_user=None) -> Notice:
+def publish_notice(*, classroom: Classroom, author, item: PublishItem) -> Notice:
+    """网站发布入口：author 为登录用户，按用户×班级双重校验授权。"""
     with transaction.atomic():
-        classroom = Classroom.objects.select_for_update().get(pk=classroom_id)
+        classroom = Classroom.objects.select_for_update().get(pk=classroom.pk)
 
-        if web_user is not None:
-            authorized = web_user.is_superuser or ClassRole.objects.filter(classroom=classroom, web_user=web_user).exists()
-        else:
-            authorized = bot is not None and ClassRole.objects.filter(
-                classroom=classroom, bot=bot, sender_key=sender_key
-            ).exists()
+        authorized = author.is_superuser or ClassRole.objects.filter(
+            classroom=classroom, web_user=author
+        ).exists()
         if not authorized:
             raise PublishError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
 
@@ -61,14 +49,12 @@ def publish_notice(*, classroom_id, bot, sender_key, source_event, item: Publish
         classroom.save(update_fields=["next_seq"])
         short_code = f"{classroom.short_prefix}-{classroom.next_seq:03d}"
 
-        now = timezone.now()
         notice = Notice.objects.create(
             classroom=classroom,
             short_code=short_code,
             status=Notice.STATUS_ACTIVE,
             current_revision=1,
-            created_by=sender_key,
-            source_event=source_event,
+            created_by=author.username,
         )
         remind_at = None
         if item.remind_before_minutes:
@@ -87,70 +73,18 @@ def publish_notice(*, classroom_id, bot, sender_key, source_event, item: Publish
             ],
         )
 
-        dm_text = render_dm_text(classroom.name, short_code, item.title, item.due_at, classroom.timezone)
-        for m in memberships:
-            assignment = Assignment.objects.create(
+        Assignment.objects.bulk_create(
+            Assignment(
                 notice=notice,
                 student=m.student,
                 classroom=classroom,
                 target_group_at_publish=m.group_key,
             )
-            if bot is None:
-                continue
-            contact_key = _contact_key_for(bot, m.student)
-            if contact_key:
-                OutboundJob.objects.create(
-                    bot=bot,
-                    notice=notice,
-                    assignment=assignment,
-                    revision=1,
-                    kind=OutboundJob.KIND_INITIAL,
-                    dedupe_key=f"initial/{assignment.id}/1",
-                    target_type="direct",
-                    target_key=contact_key,
-                    text=dm_text,
-                    run_at=now,
-                )
-            else:
-                Issue.objects.create(
-                    kind=Issue.KIND_NO_FRIEND,
-                    bot=bot,
-                    classroom_id=classroom.id,
-                    notice_code=short_code,
-                    detail=f"学生 {m.student.name}（{m.student.student_no}）尚未绑定有效好友，计入应收数并进入补联清单",
-                )
-            if remind_at:
-                OutboundJob.objects.create(
-                    bot=bot,
-                    notice=notice,
-                    assignment=assignment,
-                    revision=1,
-                    kind=OutboundJob.KIND_REMINDER,
-                    dedupe_key=f"reminder/{assignment.id}/1/1",
-                    target_type="direct",
-                    target_key=contact_key or "",
-                    text=dm_text,
-                    run_at=remind_at,
-                )
-
-        if bot is not None:
-            ack_text = render_ack_text(
-                classroom.name, short_code, item.title, item.due_at, classroom.timezone, len(memberships)
-            )
-            OutboundJob.objects.create(
-                bot=bot,
-                notice=notice,
-                revision=1,
-                kind=OutboundJob.KIND_ACK,
-                dedupe_key=f"ack/{notice.id}/1",
-                target_type="group",
-                target_key=source_event.conversation_key if source_event else "",
-                text=ack_text,
-                run_at=now,
-            )
+            for m in memberships
+        )
 
         AuditEvent.objects.create(
-            actor=sender_key,
+            actor=author.username,
             classroom=classroom,
             action="notice.publish",
             object_ref=short_code,

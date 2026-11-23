@@ -1,6 +1,9 @@
-"""通知域服务：模板渲染与进度统计。"""
+"""通知域服务：进度统计与通知状态操作。"""
 
+from django.db import transaction
 from django.utils import timezone
+
+from apps.roster.models import AuditEvent
 
 
 def format_local(dt, tz_name: str) -> str:
@@ -8,24 +11,6 @@ def format_local(dt, tz_name: str) -> str:
 
     local = dt.astimezone(ZoneInfo(tz_name))
     return f"{local.month}月{local.day}日{local.hour:02d}:{local.minute:02d}"
-
-
-def render_dm_text(class_name: str, short_code: str, title: str, due_at, tz_name: str) -> str:
-    return (
-        f"【{class_name}｜{short_code}】请在{format_local(due_at, tz_name)}前{title}。"
-        f"回复 {short_code} 收到 或 {short_code} 完成。"
-    )
-
-
-def render_reminder_text(class_name: str, short_code: str, title: str, due_at, tz_name: str) -> str:
-    return f"【{class_name}｜{short_code}】提醒：请于{format_local(due_at, tz_name)}前{title}。"
-
-
-def render_ack_text(class_name: str, short_code: str, title: str, due_at, tz_name: str, count: int) -> str:
-    return (
-        f"【{class_name}｜{short_code}】已发布：{title}，截止{format_local(due_at, tz_name)}，"
-        f"应收 {count} 人。回复 {short_code} 收到 或 {short_code} 完成。"
-    )
 
 
 def render_change_text(class_name: str, short_code: str, title: str, due_at, tz_name: str) -> str:
@@ -53,18 +38,13 @@ def assignment_status(assignment) -> str:
     return "未确认"
 
 def cancel_notice(notice, actor: str) -> None:
-    """取消：终止未发任务；取消后恢复服务也不会补发。"""
-    from django.db import transaction
-
-    from apps.roster.models import AuditEvent
-
+    """取消通知，已取消的通知不再提醒。"""
     with transaction.atomic():
         notice.status = "cancelled"
         notice.save(update_fields=["status", "updated_at"])
-        notice.outboundjob_set.cancel_queued()
         AuditEvent.objects.create(
             actor=actor, classroom=notice.classroom,
-            action="notice.cancel", object_ref=notice.short_code, summary="取消通知并终止未发任务",
+            action="notice.cancel", object_ref=notice.short_code, summary="取消通知",
         )
 
 

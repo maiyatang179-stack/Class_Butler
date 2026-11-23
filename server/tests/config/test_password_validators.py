@@ -46,6 +46,6 @@ def test_init_dev_data_keeps_existing_user_password_untouched():
     existing = User.objects.create_user("owner_a", password="keep-untouched-2026")
     original = existing.password
 
-    init_script.ensure_web_users(bot=None, class_a=class_a, class_b=class_b)
+    init_script.ensure_web_users(class_a=class_a, class_b=class_b)
     existing.refresh_from_db()
     assert existing.password == original

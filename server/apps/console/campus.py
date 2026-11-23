@@ -144,8 +144,8 @@ def confirm(request, class_id, pk):
             with transaction.atomic():
                 message = messages.select_for_update().get(pk=pk)
                 if not message.notice_id:
-                    message.notice = publish_notice(classroom_id=class_id, bot=None, sender_key=request.user.username,
-                        source_event=None, item=PublishItem(**form.cleaned_data, evidence=message.text), web_user=request.user)
+                    message.notice = publish_notice(classroom=room, author=request.user,
+                        item=PublishItem(**form.cleaned_data, evidence=message.text))
                     message.save(update_fields=["notice"])
             return redirect("class-chat", class_id=class_id)
         except PublishError as exc:

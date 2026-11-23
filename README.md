@@ -11,7 +11,7 @@
 3. 学生在“我的待办”或群内通知卡确认收到、标记完成。管理者从通知详情查看应收名单、完成数，或催办未完成人员。
 4. 开启设备提醒时，网站需要 WEB_PUSH_PUBLIC_KEY、WEB_PUSH_PRIVATE_KEY（同一组 P-256 VAPID 密钥，URL 安全 Base64 编码）、WEB_PUSH_SUBJECT，另开终端运行 `python manage.py run_web_reminders`。浏览器需允许通知，并通过 HTTPS 或 localhost 访问。未订阅的学生仍可查看站内待办及提醒。
 
-已有数据库执行增量迁移即可。历史微信网关保留在 gateway 目录；网站的群聊、发布、待办及回执可以独立运行。
+已有数据库执行增量迁移即可。网站的群聊、发布、待办及回执独立运行。
 
 ## 课堂分组与任务跟进
 

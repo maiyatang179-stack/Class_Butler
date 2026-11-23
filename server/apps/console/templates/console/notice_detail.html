@@ -7,22 +7,9 @@
 <p class="muted">当前版本 r{{ notice.current_revision }} · 进度：完成 {{ counts.done }} / 已确认 {{ counts.acked }} / 未确认 {{ counts.pending }}（应收 {{ counts.expected }}）</p>
 
 {% if notice.chatmessage %}<p class="muted">{{ notice.chatmessage.draft.source }}</p><p><a href="{% url 'class-chat' classroom.id %}?at={{ notice.chatmessage.pk }}#m{{ notice.chatmessage.pk }}">返回群内原通知</a></p>{% endif %}
-{% if notice.source_event.recognition %}<p>识别方式 · {{ notice.source_event.recognition }}</p>{% endif %}
 {% if can_publish %}
 <div class="card">
   <h3>操作</h3>
-  {% if notice.status == 'draft' %}
-  <form method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="publish">
-    <input name="title" placeholder="事项标题（如：提交实训报告）" required>
-    <select name="audience_type"><option value="group">小组</option><option value="class">全班</option></select>
-    <input name="audience_label" placeholder="小组名（全班留空）">
-    <input name="due_at" type="datetime-local" required>
-    <input name="remind_before_minutes" type="number" min="0" max="1440" placeholder="提前提醒分钟">
-    <button class="btn">发布草稿</button>
-  </form>
-  {% else %}
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="revise">
@@ -34,7 +21,6 @@
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="remind">
-    <input type="hidden" name="operation_key" value="remind-{{ now|default:'manual' }}">
     <button class="btn" onclick="return confirm('将向全部未完成学生发送催办，确认？')">定向催办</button>
   </form>
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
@@ -43,7 +29,6 @@
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}<input type="hidden" name="action" value="cancel"><button class="btn btn-danger">取消</button>
   </form>
-  {% endif %}
 </div>
 {% endif %}
 

@@ -7,7 +7,6 @@ from django.utils import timezone
 
 from apps.console.models import ChatMessage, PushDevice
 from apps.console.reminders import send_pending
-from apps.delivery.models import OutboundJob
 from apps.notices.models import Assignment
 from apps.roster.models import Membership, Student
 
@@ -30,7 +29,7 @@ def test_web_publish_and_personal_receipt(client, two_classes, django_user_model
     assert client.post(response.url, fields).status_code == 302
     assert client.post(response.url, fields).status_code == 302
     assignment = Assignment.objects.get(student=student)
-    assert not OutboundJob.objects.filter(notice=assignment.notice).exists()
+
     client.force_login(student.web_user)
     assert client.get("/").url == "/tasks/"
     assert "提交报告" in client.get("/tasks/").content.decode()

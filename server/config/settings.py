@@ -7,16 +7,17 @@ from dotenv import dotenv_values
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # 所有配置统一读取：进程环境变量优先，其次本机 server/.env，最后默认值。
+# 显式空值视为未设置，一律回到默认值，避免 float("") 等启动期崩溃。
 _ENV_FILE = dotenv_values(BASE_DIR / ".env", interpolate=False)
 
 
-def _env(key, default="", environ=None, file=None):
-    environ = os.environ if environ is None else environ
-    file = _ENV_FILE if file is None else file
-    value = environ.get(key)
-    if value is None and file is not None:
-        value = file.get(key)
-    return default if value is None else value
+def _env(key, default=""):
+    value = os.environ.get(key)
+    if value is None or value == "":
+        value = _ENV_FILE.get(key)
+    if value is None or value == "":
+        return default
+    return value
 
 
 def _parse_database_url(url: str) -> dict:
@@ -51,9 +52,9 @@ _INSECURE_SECRET_KEY = "dev-insecure-key-change-me"
 
 DEBUG = _env("DJANGO_DEBUG", "0") == "1"
 SECRET_KEY = _env("DJANGO_SECRET_KEY", "")
-if not DEBUG and (not SECRET_KEY or SECRET_KEY == _INSECURE_SECRET_KEY):
+if not DEBUG and (len(SECRET_KEY) < 32 or "change-me" in SECRET_KEY):
     raise ImproperlyConfigured(
-        "DJANGO_DEBUG=0 时拒绝使用空值或公开默认值作为 DJANGO_SECRET_KEY 启动，"
+        "DJANGO_DEBUG=0 时拒绝使用过短（少于 32 位）、含 change-me 或空值作为 DJANGO_SECRET_KEY 启动，"
         "请在环境变量或 server/.env 中配置独立密钥。"
     )
 if not SECRET_KEY:

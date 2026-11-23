@@ -1,3 +1,4 @@
+import os
 import sys
 from datetime import UTC
 from pathlib import Path
@@ -10,6 +11,11 @@ FIXTURES = REPO_ROOT / "fixtures" / "two_classes"
 CONTRACTS = REPO_ROOT / "contracts" / "v1"
 
 sys.path.insert(0, str(REPO_ROOT / "gateway"))
+
+# 测试环境自足：在导入 Django settings 前注入安全的测试专用配置，
+# 不依赖本机 server/.env，也不能通过 DEBUG=1 绕过安全启动规则。
+os.environ.setdefault("DJANGO_SECRET_KEY", "unit-test-only-secret-key-0123456789abcdef")
+os.environ.setdefault("DJANGO_DEBUG", "0")
 
 
 def load_jsonl(path: Path) -> list[dict]:

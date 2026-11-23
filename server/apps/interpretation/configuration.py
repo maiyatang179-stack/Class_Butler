@@ -16,7 +16,8 @@ from apps.interpretation.models import ModelConfiguration
 RECONFIGURE_MESSAGE = "数据库中的 API Key 无法解密，请管理员在 AI 设置页重新填写 API Key。"
 
 AI_UNCONFIGURED_MESSAGE = (
-    "AI 接口未配置，已按规则解析；请管理员到 AI 设置页填写 API Key。"
+    "AI 接口未配置，这条通知没能自动识别。请点“核对并发布”手动填写，"
+    "或请管理员到 AI 设置页填写 API Key。"
 )
 
 

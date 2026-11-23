@@ -26,7 +26,8 @@ def test_preview_reports_when_model_not_configured(two_classes, settings):
         data = preview(PROMPT_TEXT, two_classes.class_a,
                        datetime(2026, 11, 23, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai")))
     assert "AI 接口未配置" in data["question"]
-    assert "已按规则解析" in data["question"]
+    assert "这条通知没能自动识别" in data["question"]
+    assert "核对并发布" in data["question"]
     assert "请管理员到 AI 设置页填写 API Key" in data["question"]
 
 

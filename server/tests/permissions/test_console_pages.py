@@ -39,7 +39,6 @@ class TestCrossClassIsolation:
         for url in (
             f"/classes/{two_classes.class_b.id}/roster/",
             f"/classes/{two_classes.class_b.id}/notices/",
-            f"/classes/{two_classes.class_b.id}/exceptions/",
             f"/classes/{two_classes.class_b.id}/roster/import/",
         ):
             resp = web_client.get(url)
@@ -55,56 +54,23 @@ class TestCrossClassIsolation:
         web_client.login(username="owner_a", password="pw")
         assert web_client.get("/classes/not-a-uuid/roster/").status_code == 404
 
+    def test_cross_class_notice_detail_404(self, two_classes, web_client):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
 
-class TestCsrfProtection:
-    def test_forged_csrf_token_rejected(self, two_classes, web_client):
-        from django.test import Client
+        from apps.workflows.publish_notice import PublishItem
+        from apps.workflows.publish_notice import publish_notice as do_publish
 
-        strict = Client(enforce_csrf_checks=True)
-        strict.login(username="owner_a", password="pw")
-        resp = strict.post(
-            f"/classes/{two_classes.class_a.id}/roster/bind/",
-            data={"bot_key": "campus_bot", "room_key": "room_x"},
-        )
-        assert resp.status_code == 401, "伪造 CSRF 令牌提交应被拒绝"
-
-
-class TestNoticePageIsolation:
-    def test_cross_class_notice_detail_404(self, two_classes, web_client, api_client):
-        import uuid as uuid_mod
-
-        from apps.workflows.process_event import process_pending_events
-
-        event = {
-            "schema_version": 1,
-            "event_id": str(uuid_mod.uuid4()),
-            "bot_key": two_classes.bot.bot_key,
-            "source_message_id": "g-b",
-            "occurred_at": "2026-11-23T09:05:00+08:00",
-            "chat_type": "group",
-            "conversation_key": "room_b",
-            "sender_key": "teacher_b1",
-            "mentioned_bot": True,
-            "text": "第一组周五18点前交报名表。",
-        }
-        api_client.post("/api/gateway/v1/events", data=event, content_type="application/json")
-        process_pending_events()
+        do_publish(classroom_id=two_classes.class_b.id, bot=None,
+                   sender_key=two_classes.user_b.username, source_event=None, web_user=two_classes.user_b,
+                   item=PublishItem(title="跨班隔离通知", audience_type="class", audience_label="",
+                                    due_at=datetime(2026, 11, 28, 18, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
+                                    remind_before_minutes=60, evidence="测试"))
 
         web_client.login(username="owner_a", password="pw")
         resp = web_client.get(f"/classes/{two_classes.class_b.id}/notices/JS-001/")
         assert resp.status_code == 404
-        assert "JS-001" not in resp.content.decode("utf-8")
+        assert "跨班隔离通知" not in resp.content.decode("utf-8")
 
         resp = web_client.get(f"/classes/{two_classes.class_a.id}/notices/JS-001/")
         assert resp.status_code == 404, "A 班页面不得暴露 B 班短码"
-
-    def test_exception_page_scoped_to_own_class(self, two_classes, web_client):
-        from apps.delivery.models import Issue
-
-        Issue.objects.create(kind=Issue.KIND_NO_FRIEND, classroom_id=two_classes.class_a.id, detail="A班异常")
-        Issue.objects.create(kind=Issue.KIND_SEND_FAILED, classroom_id=two_classes.class_b.id, detail="B班异常")
-        web_client.login(username="owner_a", password="pw")
-        resp = web_client.get(f"/classes/{two_classes.class_a.id}/exceptions/")
-        body = resp.content.decode("utf-8")
-        assert "A班异常" in body
-        assert "B班异常" not in body

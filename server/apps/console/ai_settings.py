@@ -30,7 +30,9 @@ class SettingsForm(forms.Form):
 def settings_page(request):
     if not request.user.is_superuser:
         raise Http404
-    initial, has_key = current()
+    config, has_key = current()
+    initial = {"base_url": config.base_url, "model": config.model,
+               "timeout": config.timeout, "structured": config.structured}
     form = SettingsForm(request.POST if request.method == "POST" else None, initial=initial)
     status = ""
     if request.method == "POST" and form.is_valid():
@@ -41,4 +43,6 @@ def settings_page(request):
             has_key = True
         except ValueError as exc:
             form.add_error(None, str(exc))
-    return render(request, "console/ai_settings.html", {"form": form, "status": status, "has_key": has_key})
+    return render(request, "console/ai_settings.html",
+                  {"form": form, "status": status, "has_key": has_key,
+                   "needs_rekey": config.needs_rekey})

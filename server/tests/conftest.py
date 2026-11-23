@@ -12,6 +12,7 @@ CONTRACTS = REPO_ROOT / "contracts" / "v1"
 sys.path.insert(0, str(REPO_ROOT / "gateway"))
 
 
+
 def load_jsonl(path: Path) -> list[dict]:
     import json
 
@@ -119,3 +120,12 @@ def isolate_model_provider(settings):
     get_provider.cache_clear()
     yield
     get_provider.cache_clear()
+
+# 测试专用的独立随机加密密钥：让用例聚焦自身目的（回显、权限、流程），
+# 不受本机 .env 是否配置 MODEL_KEY_ENCRYPTION_KEY 影响。
+@pytest.fixture(autouse=True)
+def model_encryption_key(settings):
+    from cryptography.fernet import Fernet
+
+    settings.MODEL_KEY_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    yield

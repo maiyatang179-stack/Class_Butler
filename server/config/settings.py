@@ -1,9 +1,23 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import dotenv_values
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# 所有配置统一读取：进程环境变量优先，其次本机 server/.env，最后默认值。
+# 显式空值视为未设置，一律回到默认值，避免 float("") 等启动期崩溃。
+_ENV_FILE = dotenv_values(BASE_DIR / ".env", interpolate=False)
+
+
+def _env(key, default=""):
+    value = os.environ.get(key)
+    if value is None or value == "":
+        value = _ENV_FILE.get(key)
+    if value is None or value == "":
+        return default
+    return value
 
 
 def _parse_database_url(url: str) -> dict:
@@ -23,7 +37,7 @@ def _parse_database_url(url: str) -> dict:
     }
 
 
-_database_url = os.environ.get("DATABASE_URL", "")
+_database_url = _env("DATABASE_URL", "")
 if _database_url:
     _default_db = _parse_database_url(_database_url)
 else:
@@ -34,9 +48,18 @@ else:
 _default_db.setdefault("CONN_MAX_AGE", 60)
 _default_db["TEST"] = {"CHARSET": "utf8"}
 
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-insecure-key-change-me")
-DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
-ALLOWED_HOSTS = [h for h in os.environ.get("ALLOWED_HOSTS", "*").split(",") if h]
+_INSECURE_SECRET_KEY = "dev-insecure-key-change-me"
+
+DEBUG = _env("DJANGO_DEBUG", "0") == "1"
+SECRET_KEY = _env("DJANGO_SECRET_KEY", "")
+if not DEBUG and (len(SECRET_KEY) < 32 or "change-me" in SECRET_KEY):
+    raise ImproperlyConfigured(
+        "DJANGO_DEBUG=0 时拒绝使用过短（少于 32 位）、含 change-me 或空值作为 DJANGO_SECRET_KEY 启动，"
+        "请在环境变量或 server/.env 中配置独立密钥。"
+    )
+if not SECRET_KEY:
+    SECRET_KEY = _INSECURE_SECRET_KEY
+ALLOWED_HOSTS = [h for h in _env("ALLOWED_HOSTS", "").split(",") if h]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -87,10 +110,15 @@ WSGI_APPLICATION = "config.wsgi.application"
 
 DATABASES = {"default": _default_db}
 
-AUTH_PASSWORD_VALIDATORS = []
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
 
 LANGUAGE_CODE = "zh-hans"
-TIME_ZONE = os.environ.get("CLASS_TIMEZONE", "Asia/Shanghai")
+TIME_ZONE = _env("CLASS_TIMEZONE", "Asia/Shanghai")
 USE_I18N = True
 USE_TZ = True
 
@@ -100,28 +128,24 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LOGIN_URL = "/"
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "0") == "1"
+SESSION_COOKIE_SECURE = _env("SESSION_COOKIE_SECURE", "0") == "1"
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 CSRF_FAILURE_VIEW = "apps.console.views.csrf_failure"
 
-# Web 与 worker 使用同一个本机配置。部署时显式环境变量优先。
-_model_file = dotenv_values(BASE_DIR / ".env", interpolate=False)
+# API Key 加密密钥：与 SECRET_KEY 解耦，仅存在本机 .env，禁止入库或输出。
+MODEL_KEY_ENCRYPTION_KEY = _env("MODEL_KEY_ENCRYPTION_KEY")
 
+# Web 与 worker 使用同一个本机配置；部署时显式环境变量优先。
+MODEL_BASE_URL = _env("MODEL_BASE_URL")
+MODEL_NAME = _env("MODEL_NAME")
+MODEL_API_KEY = _env("MODEL_API_KEY")
+MODEL_JSON_SCHEMA = _env("MODEL_JSON_SCHEMA", "0") == "1"
+MODEL_TIMEOUT_SECONDS = float(_env("MODEL_TIMEOUT_SECONDS", "20"))
 
-def _model_setting(key, default=""):
-    return os.environ.get(key, _model_file.get(key) or default)
+GATEWAY_LEASE_SECONDS = int(_env("GATEWAY_LEASE_SECONDS", "60"))
+HEARTBEAT_STALE_SECONDS = int(_env("HEARTBEAT_STALE_SECONDS", "45"))
+REPLY_CHOICE_TTL_SECONDS = int(_env("REPLY_CHOICE_TTL_SECONDS", "600"))
 
-
-MODEL_BASE_URL = _model_setting("MODEL_BASE_URL")
-MODEL_NAME = _model_setting("MODEL_NAME")
-MODEL_API_KEY = _model_setting("MODEL_API_KEY")
-MODEL_JSON_SCHEMA = _model_setting("MODEL_JSON_SCHEMA", "0") == "1"
-MODEL_TIMEOUT_SECONDS = float(_model_setting("MODEL_TIMEOUT_SECONDS", "20"))
-
-GATEWAY_LEASE_SECONDS = int(os.environ.get("GATEWAY_LEASE_SECONDS", "60"))
-HEARTBEAT_STALE_SECONDS = int(os.environ.get("HEARTBEAT_STALE_SECONDS", "45"))
-REPLY_CHOICE_TTL_SECONDS = int(os.environ.get("REPLY_CHOICE_TTL_SECONDS", "600"))
-
-WEB_PUSH_PUBLIC_KEY = _model_setting("WEB_PUSH_PUBLIC_KEY")
-WEB_PUSH_PRIVATE_KEY = _model_setting("WEB_PUSH_PRIVATE_KEY")
-WEB_PUSH_SUBJECT = _model_setting("WEB_PUSH_SUBJECT", "mailto:admin@localhost.localdomain")
+WEB_PUSH_PUBLIC_KEY = _env("WEB_PUSH_PUBLIC_KEY")
+WEB_PUSH_PRIVATE_KEY = _env("WEB_PUSH_PRIVATE_KEY")
+WEB_PUSH_SUBJECT = _env("WEB_PUSH_SUBJECT", "mailto:admin@localhost.localdomain")

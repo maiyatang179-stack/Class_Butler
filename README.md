@@ -7,7 +7,7 @@
 在 server 目录安装 requirements.lock 中的依赖，执行 `python manage.py migrate`、`python manage.py createsuperuser`，然后运行 `python manage.py runserver 127.0.0.1:8000`。用浏览器访问 http://127.0.0.1:8000/ 。
 
 1. 管理员在 /admin/ 创建用户与班级。将 Student 的 web_user 关联到学生账号，用 Membership 指定班级及教学小组。对老师和学委，在 ClassRole 中选择 web_user、班级和负责人或发布人角色。每条授权只作用于该班。
-2. 在班级群中聊天。授权发布人点击“@班务助手”，输入事项和截止日期，核对接收范围与时间后确认发布。AI 使用 server/.env 的 MODEL_BASE_URL、MODEL_NAME 和 MODEL_API_KEY；信息不全时可在预览页手工补充。
+2. 在班级群中聊天。授权发布人点击“@班务助手”，输入事项和截止日期，核对接收范围与时间后确认发布。AI 使用 server/.env 的 MODEL_BASE_URL、MODEL_NAME 和 MODEL_API_KEY；数据库保存的 API Key 由独立加密密钥 MODEL_KEY_ENCRYPTION_KEY 保护（生成命令见 docs/启动说明.md，更换后需在 AI 设置页重新填写 API Key）；信息不全时可在预览页手工补充。
 3. 学生在“我的待办”或群内通知卡确认收到、标记完成。管理者从通知详情查看应收名单、完成数，或催办未完成人员。
 4. 开启设备提醒时，网站需要 WEB_PUSH_PUBLIC_KEY、WEB_PUSH_PRIVATE_KEY（同一组 P-256 VAPID 密钥，URL 安全 Base64 编码）、WEB_PUSH_SUBJECT，另开终端运行 `python manage.py run_web_reminders`。浏览器需允许通知，并通过 HTTPS 或 localhost 访问。未订阅的学生仍可查看站内待办及提醒。
 

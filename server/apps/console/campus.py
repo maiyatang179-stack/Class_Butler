@@ -44,9 +44,13 @@ def tasks(request):
         return render(request, "console/task_list.html",
                       {"rows": rows, "completed": completed, "now": timezone.now()})
     manage_rows = overdue_notices_for(request.user)
+    has_membership = Membership.objects.filter(
+        student__web_user=request.user, active=True).exists()
+    is_manager = bool(managed_class_ids(request.user))
     return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
-        "push_key": settings.WEB_PUSH_PUBLIC_KEY, "task_view": True, "classes": conversations(request.user),
-        "manage_rows": manage_rows})
+        "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
+        "task_view": True, "classes": conversations(request.user),
+        "manage_rows": manage_rows, "has_membership": has_membership, "is_manager": is_manager})
 
 
 @login_required

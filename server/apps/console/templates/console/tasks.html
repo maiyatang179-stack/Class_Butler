@@ -1,4 +1,5 @@
 {% extends "console/chat_shell.html" %}{% block pane %}<section class="task-pane"><div class="thread-head"><h2>我的待办</h2></div><div class="task-scroll" id="task-scroll">
+{% if has_membership %}
 {% if push_key %}
 <div class="actions"><button class="btn btn-light" id="push-toggle" data-on="0">设备提醒：未开启</button><span role="status" id="push-state"></span></div>
 <form hidden id="push-token">{% csrf_token %}</form>
@@ -26,12 +27,13 @@ async function devicePush(enable){
 }
 document.getElementById('push-toggle').onclick=function(){devicePush(this.dataset.on!=='1')};
 </script>{% endif %}
-{% if rows or not manage_rows %}<h2>我的任务</h2>
-<nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="/tasks/?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="/tasks/?view=done">已完成</a></nav>{% endif %}
+<h2>我的任务</h2>
+<nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="/tasks/?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="/tasks/?view=done">已完成</a></nav>
+{% endif %}
 <div id="task-list" data-view="{% if completed %}done{% else %}pending{% endif %}">
 {% include "console/task_list.html" %}
 </div>
-{% if manage_rows %}
+{% if is_manager %}
 <h2>需要我处理</h2>
 {% for m in manage_rows %}<article class="card notice"><span class="muted">{{ m.classroom.name }} · {{ m.notice.short_code }}</span>
 <h2>{{ m.title }}</h2><p>已过截止时间，还有 {{ m.pending }} 人未完成</p>

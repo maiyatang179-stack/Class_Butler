@@ -67,9 +67,10 @@ def test_fragment_returns_list_only(two_classes, client):
     assert "devicePush" not in body, "片段不含整页脚本"
 
 
-def test_push_toggle_is_single_button(two_classes, client, settings):
+def test_push_toggle_is_single_button(two_classes, client, settings, django_user_model):
     settings.WEB_PUSH_PUBLIC_KEY = "test-key"
-    client.force_login(two_classes.user_a)
+    user = _student(django_user_model, two_classes, "push-student")
+    client.force_login(user)
     body = client.get("/tasks/").content.decode()
     assert "设备提醒：未开启" in body
     assert 'id="enable"' not in body and 'id="disable"' not in body, "旧双按钮不得残留"
@@ -103,8 +104,9 @@ def test_student_todo_shows_empty_state_for_manage(two_classes, client, django_u
     assert "需要我处理" not in body, "纯学生不显示管理区块"
 
 
-def test_tasks_page_has_view_tabs(two_classes, client):
-    client.force_login(two_classes.user_a)
+def test_tasks_page_has_view_tabs(two_classes, client, django_user_model):
+    user = _student(django_user_model, two_classes, "tabs-student")
+    client.force_login(user)
     body = client.get("/tasks/").content.decode()
     assert 'href="/tasks/?view=pending"' in body, "须有待处理标签链接"
     assert 'href="/tasks/?view=done"' in body, "须有已完成标签链接"
@@ -123,6 +125,16 @@ def test_done_view_returns_only_completed(two_classes, client, django_user_model
     assert "标签页测试" in done_body
     pending_body = client.get("/tasks/?view=pending").content.decode()
     assert "标签页测试" not in pending_body, "完成后待处理视图不再显示"
+
+
+def test_manager_without_membership_sees_only_manage_section(two_classes, client):
+    """只管班、没有班籍的老师：无“我的任务”与“设备提醒”，有“暂时没有需要处理的事”。"""
+    client.force_login(two_classes.user_a)
+    body = client.get("/tasks/").content.decode()
+    assert "我的任务" not in body, "无班籍不显示我的任务区块"
+    assert "设备提醒" not in body, "无班籍不显示设备提醒开关"
+    assert "暂时没有需要处理的事" in body, "管理区块空状态始终显示"
+    assert "需要我处理" in body
 
 
 def test_dual_identity_sees_both_sections(two_classes, client, django_user_model, overdue_notice):

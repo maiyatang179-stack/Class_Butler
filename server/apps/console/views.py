@@ -169,6 +169,7 @@ def notice_action(request, class_id, code):
             revise_notice(
                 notice_id=notice.id,
                 actor=actor,
+                actor_user=request.user,
                 changes=changes,
                 expected_revision=data.get("expected_revision"),
                 remind_before_minutes=data.get("remind_before_minutes"),
@@ -178,7 +179,7 @@ def notice_action(request, class_id, code):
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "cancel":
-        class_actions.cancel_notice(notice, actor=actor)
+        class_actions.cancel_notice(notice, actor=actor, actor_user=request.user)
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "remind":

@@ -1,3 +1,5 @@
+import logging
+
 from django.db.models import F, OuterRef, Subquery
 from django.utils import timezone
 
@@ -41,6 +43,7 @@ def preview(text, room, sent_at):
             parsed = get_provider().extract(request)
             parsed = validate_result(request, parsed)
         except Exception:
+            logging.getLogger(__name__).exception("模型解析失败 class=%s", room.pk)
             parsed = degraded_result("模型调用异常或输出未通过校验")
         if parsed.intent != "publish" or len(parsed.items) != 1:
             return {"question": " ".join(parsed.questions) or "请每次确认一个事项，并核对对象和时间。"}

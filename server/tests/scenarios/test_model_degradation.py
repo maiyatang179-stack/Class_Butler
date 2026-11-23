@@ -56,6 +56,28 @@ def test_manual_publish_from_confirm_page(two_classes, draft_message, client):
     assert draft_message.notice.assignment_set.count() == 7, "全班应收人数"
 
 
+def test_model_exception_logs_error(two_classes, monkeypatch, settings, caplog):
+    import logging
+
+    settings.MODEL_BASE_URL = "https://example.com/v1"
+    settings.MODEL_NAME = "test-model"
+    settings.MODEL_API_KEY = "test-key"
+
+    class _CrashProvider:
+        def extract(self, request):
+            raise RuntimeError("provider crashed")
+
+    monkeypatch.setattr("apps.workflows.web_notices.get_provider", lambda: _CrashProvider())
+
+    from apps.workflows.web_notices import preview
+
+    with caplog.at_level(logging.ERROR, logger="apps.workflows.web_notices"):
+        data = preview(TEXT, two_classes.class_a, datetime(2026, 11, 23, 9, tzinfo=ZoneInfo("Asia/Shanghai")))
+    assert "question" in data, "异常时仍返回降级结果"
+    assert any("模型解析失败" in rec.message for rec in caplog.records), "必须记录模型解析失败日志"
+    assert any(f"class={two_classes.class_a.pk}" in rec.getMessage() for rec in caplog.records)
+
+
 def test_fake_model_auto_publishes(two_classes, monkeypatch, settings):
     from apps.console.assistant import process_requests
     from apps.interpretation.schemas import ExtractResult, PublishItem

@@ -4,9 +4,12 @@
     python ../scripts/init_dev_data.py
 
 创建内容：
-- 系统管理员 admin（密码 admin123456，仅本地演示）
+- 系统管理员 admin（密码 admin2026local，仅本地演示）
 - 班级账号 campus_bot（机器令牌 dev-gateway-token，供 gateway fake 模式使用）
 - 两班演示数据：物流一班(WL) / 计算机二班(JS)、名册、群绑定、发布人、联系人
+
+演示密码必须通过 Django 密码校验器，脚本内置验证，不满足直接退出。
+已有用户不会被修改密码。
 """
 
 import os
@@ -20,11 +23,25 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django.setup()
 
 from django.contrib.auth.models import User  # noqa: E402
+from django.contrib.auth.password_validation import validate_password  # noqa: E402
+from django.core.exceptions import ValidationError  # noqa: E402
 
 from apps.gateway_api.auth import hash_token  # noqa: E402
 from apps.roster import services as roster_services  # noqa: E402
 from apps.roster.csv_import import commit_roster, parse_roster_csv  # noqa: E402
 from apps.roster.models import BotAccount, ClassRole, Classroom, Membership  # noqa: E402
+
+ADMIN_PASSWORD = "admin2026local"
+DEMO_PASSWORD = "demo2026local"
+
+
+def checked_password(password: str, username: str) -> str:
+    try:
+        validate_password(password, user=User(username=username))
+    except ValidationError as exc:
+        raise SystemExit(f"演示账号 {username} 的密码不满足安全规则：{'; '.join(exc.messages)}") from exc
+    return password
+
 
 FIXTURES = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "two_classes"
@@ -33,8 +50,8 @@ FIXTURES = os.path.join(
 
 def ensure_superuser():
     if not User.objects.filter(username="admin").exists():
-        User.objects.create_superuser("admin", password="admin123456")
-        print("[OK] 系统管理员 admin 已创建（密码 admin123456，仅本地演示）")
+        User.objects.create_superuser("admin", password=checked_password(ADMIN_PASSWORD, "admin"))
+        print(f"[OK] 系统管理员 admin 已创建（密码 {ADMIN_PASSWORD}，仅本地演示）")
     else:
         print("[SKIP] 管理员已存在")
 
@@ -102,9 +119,9 @@ def ensure_web_users(bot, class_a, class_b):
     ):
         user, created = User.objects.get_or_create(username=username)
         if created:
-            user.set_password("demo123456")
+            user.set_password(checked_password(DEMO_PASSWORD, username))
             user.save()
-            print(f"[OK] 网站用户 {username} 已创建（密码 demo123456）")
+            print(f"[OK] 网站用户 {username} 已创建（密码 {DEMO_PASSWORD}）")
         ClassRole.objects.get_or_create(classroom=classroom, web_user=user, role=role)
     ensure_roles(bot, class_a, "teacher_03")
     ensure_roles(bot, class_b, "teacher_b1")
@@ -136,7 +153,7 @@ def main():
     ensure_contacts(bot, class_a)
     ensure_contacts(bot, class_b)
     print("\n初始化完成。")
-    print("  网站登录：admin / admin123456（管理员）或 owner_a / demo123456（班级负责人）")
+    print(f"  网站登录：admin / {ADMIN_PASSWORD}（管理员）或 owner_a / {DEMO_PASSWORD}（班级负责人）")
     print("  网关启动（另开终端）：set GATEWAY_TOKEN=dev-gateway-token && set BOT_KEY=campus_bot && set ADAPTER_MODE=fake && python -m class_gateway")
 
 

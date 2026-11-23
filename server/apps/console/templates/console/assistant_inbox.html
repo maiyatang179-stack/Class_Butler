@@ -1,0 +1,19 @@
+{% extends "console/chat_shell.html" %}{% block pane %}
+<section class="conversation assistant-pane">
+<div class="thread-head"><a class="back" href="{% url 'chat-list' %}" aria-label="返回消息列表">‹</a><h2>班务助手</h2></div>
+<div id="history" tabindex="0" aria-label="班务助手私聊"><div id="feed">
+{% for m in messages %}
+<article class="dm-card">
+<small class="dm-head">{{ m.classroom.name }} · {{ m.notice.short_code|default:"—" }}</small>
+<p class="dm-text">{{ m.text }}</p>
+<div class="dm-foot">
+<time>{{ m.created_at|date:"m月d日 H:i" }}</time>
+{% if m.kind == "cancel" or m.notice and m.notice.status != "active" %}<span class="tag tag-bad">已取消</span>
+{% elif m.kind == "new" or m.kind == "remind" %}{% if m.assignment %}
+{% if m.assignment.done_at %}<span class="tag tag-ok">已完成</span>
+{% else %}{% include "console/receipt.html" with task=m.assignment %}{% endif %}
+{% endif %}{% endif %}
+</div></article>
+{% empty %}<p class="empty">暂无消息</p>{% endfor %}
+</div></div></section>
+{% endblock %}

@@ -11,6 +11,8 @@ urlpatterns = [
     path("tasks/", campus.tasks, name="my-tasks"),
     path("tasks/<uuid:pk>/receipt/", campus.receipt, name="task-receipt"),
     path("chats/", campus.rooms, name="chat-list"),
+    path("messages/assistant/", campus.assistant_inbox, name="assistant-inbox"),
+
     path("my-classes/", campus.my_classes, name="my-classes"),
     path("chats/<uuid:class_id>/", campus.chat, name="class-chat"),
     path("chats/<uuid:class_id>/publish/<int:pk>/", campus.confirm, name="chat-confirm"),

@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from apps.console import selectors
+from apps.console.campus import home
 from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportForm
 from apps.console.models import PushDevice
 from apps.roster.csv_import import RosterFormatError, commit_roster, parse_roster_csv
@@ -20,8 +21,6 @@ from apps.workflows.revise_notice import ReviseError, revise_notice
 
 
 def login_view(request):
-    from apps.console.campus import home
-
     if request.user.is_authenticated:
         return home(request.user)
     error = ""

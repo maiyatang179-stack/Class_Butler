@@ -5,6 +5,7 @@ __pycache__/
 venv/
 .pytest_cache/
 .ruff_cache/
+.import_linter_cache/
 
 # 环境与密钥（不得入库）
 .env

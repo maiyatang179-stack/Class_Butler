@@ -16,7 +16,7 @@ from django.views.decorators.http import require_POST
 
 from apps.console.models import ChatMessage
 from apps.roster.models import Classroom, Membership
-from apps.roster.permissions import managed_class_ids
+from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.roster.selectors import get_authorized_class
 from apps.workflows.class_dashboard import overdue_notices_for
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
@@ -24,7 +24,7 @@ from apps.workflows.web_notices import current_revisions, personal, preview, wit
 
 
 def home(user):
-    return redirect("console-overview" if managed_class_ids(user) else "my-tasks")
+    return redirect("console-overview" if manages_any_class(user) else "my-tasks")
 
 
 def visible_rooms(user):

@@ -60,3 +60,11 @@ def managed_class_ids(user) -> set:
     if user.is_superuser:
         return set(Classroom.objects.values_list("id", flat=True))
     return set(ClassRole.objects.filter(web_user=user).values_list("classroom_id", flat=True))
+
+def manages_any_class(user) -> bool:
+    """是否管理任何班级：管理员直接 True，其余只查 ClassRole 是否存在。"""
+    if not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+    return ClassRole.objects.filter(web_user=user).exists()

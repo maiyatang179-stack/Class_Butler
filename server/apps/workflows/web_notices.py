@@ -28,7 +28,7 @@ def preview(text, room, sent_at):
     source = "指令解析"
     if item is None:
         config = active_configuration()
-        if not (config.base_url and config.model and config.api_key):
+        if not config.ready:
             return {"question": AI_UNCONFIGURED_MESSAGE}
         parsed = get_provider().extract(ExtractRequest(text=text, sent_at=sent_at, timezone=room.timezone,
                                                        known_groups=known_groups(room)))

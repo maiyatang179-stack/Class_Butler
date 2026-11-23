@@ -85,7 +85,7 @@ class HttpModelProvider(ModelProvider):
 def get_provider() -> ModelProvider:
     from apps.interpretation.configuration import active_configuration
     config = active_configuration()
-    if config.base_url and config.model and config.api_key:
+    if config.ready:
         return HttpModelProvider(config.base_url, config.model, config.api_key,
                                  config.timeout, structured=config.structured)
     from apps.interpretation.providers.base import DeterministicFallbackProvider

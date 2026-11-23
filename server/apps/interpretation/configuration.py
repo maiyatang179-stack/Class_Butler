@@ -30,6 +30,10 @@ class ModelConfig:
     structured: bool
     needs_rekey: bool = False
 
+    @property
+    def ready(self) -> bool:
+        return bool(self.base_url and self.model and self.api_key)
+
 
 def cipher():
     secret = (settings.MODEL_KEY_ENCRYPTION_KEY or "").strip()

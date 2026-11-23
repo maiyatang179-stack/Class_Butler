@@ -6,12 +6,10 @@ from apps.roster.models import Classroom, Student
 
 
 class Notice(models.Model):
-    STATUS_DRAFT = "draft"
     STATUS_ACTIVE = "active"
     STATUS_CANCELLED = "cancelled"
     STATUS_CLOSED = "closed"
     STATUS_CHOICES = [
-        (STATUS_DRAFT, "草稿"),
         (STATUS_ACTIVE, "已发布"),
         (STATUS_CANCELLED, "已取消"),
         (STATUS_CLOSED, "已归档"),
@@ -20,11 +18,9 @@ class Notice(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)
     short_code = models.CharField(max_length=32, unique=True)
-    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
     current_revision = models.IntegerField(default=0)
     created_by = models.CharField(max_length=128, blank=True)
-
-    pending_questions = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

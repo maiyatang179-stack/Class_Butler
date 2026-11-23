@@ -64,5 +64,6 @@ body{font-size:16px;background:#f4f4f4}
 .dm-foot time{color:#657269;font-size:12px}
 .dm-foot .tag-ok{color:#166c43;font-size:13px}
 .dm-foot .tag-bad{color:#8a8f8b;font-size:13px}
+.dm-foot .tag-muted{color:#657269;font-size:13px}
 .dm-foot .btn{border:1px solid #d7e5da;border-radius:6px;background:#e2eee4;color:#166c43;padding:6px 12px;font-size:14px}
 .dm-foot .btn-light{background:#fff}

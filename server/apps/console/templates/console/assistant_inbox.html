@@ -8,7 +8,8 @@
 <p class="dm-text">{{ m.text }}</p>
 <div class="dm-foot">
 <time>{{ m.created_at|date:"m月d日 H:i" }}</time>
-{% if m.kind == "cancel" or m.notice and m.notice.status != "active" %}<span class="tag tag-bad">已取消</span>
+{% if m.kind == "cancel" or m.notice and m.notice.status == "cancelled" %}<span class="tag tag-bad">已取消</span>
+{% elif m.notice and m.notice.status == "closed" %}<span class="tag tag-muted">已归档</span>
 {% elif m.kind == "new" or m.kind == "remind" %}{% if m.assignment %}
 {% if m.assignment.done_at %}<span class="tag tag-ok">已完成</span>
 {% else %}{% include "console/receipt.html" with task=m.assignment %}{% endif %}

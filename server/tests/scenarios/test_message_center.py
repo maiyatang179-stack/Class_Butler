@@ -158,6 +158,17 @@ def test_cancelled_card_shows_grey_label(two_classes, student_user, client):
     assert "我已完成" not in body
 
 
+def test_archived_card_shows_archived_label(two_classes, student_user, client):
+    from apps.notices.services import close_notice
+
+    notice = _publish(two_classes)
+    close_notice(notice, actor=two_classes.user_a.username)
+    client.force_login(student_user)
+    body = client.get(reverse("assistant-inbox")).content.decode()
+    assert "已归档" in body
+    assert "已取消" not in body
+
+
 def test_assistant_inbox_404_for_user_without_membership(two_classes, client):
     client.force_login(two_classes.user_a)
     resp = client.get(reverse("assistant-inbox"))

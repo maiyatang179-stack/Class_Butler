@@ -159,6 +159,31 @@ def test_fragment_carries_data_version(two_classes, client, django_user_model):
     assert version1 != version2, "回执变化后版本号必须变化"
 
 
+def test_version_changes_when_notice_cancelled(two_classes, client, django_user_model):
+    """取消较早的一条通知：任务条数减少，即使剩余任务时间戳不变，版本号也必须变化。"""
+    from datetime import UTC, datetime
+
+    user = _student(django_user_model, two_classes, "cancel-student")
+    early = _publish(two_classes, two_classes.user_a, "较早通知",
+                     datetime(2026, 11, 25, 18, tzinfo=ZoneInfo("Asia/Shanghai")))
+    _publish(two_classes, two_classes.user_a, "较晚通知",
+             datetime(2026, 11, 28, 18, tzinfo=ZoneInfo("Asia/Shanghai")))
+    client.force_login(user)
+    body1 = client.get("/tasks/?fragment=1").content.decode()
+    version1 = body1.split('data-version="')[1].split('"')[0]
+    assert version1.startswith("2|"), f"两条任务时版本号应以条数开头，实际 {version1}"
+
+    early.status = "cancelled"
+    early.save(update_fields=["status"])
+    from apps.notices.models import Assignment
+
+    Assignment.objects.filter(notice=early).update(revoked_at=datetime(2026, 11, 23, 9, tzinfo=UTC))
+    body2 = client.get("/tasks/?fragment=1").content.decode()
+    version2 = body2.split('data-version="')[1].split('"')[0]
+    assert version2.startswith("1|"), f"取消后应剩一条任务，实际 {version2}"
+    assert version2 != version1, "取消通知后版本号必须变化"
+
+
 def test_dual_identity_sees_both_sections(two_classes, client, django_user_model, overdue_notice):
     """B 班学生 + A 班老师：上下两个区块都显示。"""
     user = django_user_model.objects.create_user("dual-user", password="pw")

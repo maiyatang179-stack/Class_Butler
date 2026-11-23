@@ -33,13 +33,17 @@ def visible_rooms(user):
 
 
 def _tasks_version(rows) -> str:
-    """列表版本号：本批任务最新的回执/催办/通知更新时间，供局部刷新比对。"""
+    """列表版本号：任务条数+本批任务最新的回执/催办/通知更新时间。
+
+    条数参与版本号：取消一条通知后任务从列表消失，即使剩余任务的最大
+    时间戳不变，版本号也会变化，客户端局部刷新才能移除该卡片。
+    """
     latest = None
     for a in rows:
         for ts in (a.ack_at, a.done_at, a.nudged_at, a.notice.updated_at):
             if ts and (latest is None or ts > latest):
                 latest = ts
-    return latest.isoformat() if latest else "empty"
+    return f"{len(rows)}|{latest.isoformat() if latest else 'empty'}"
 
 
 @login_required

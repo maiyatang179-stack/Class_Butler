@@ -45,9 +45,9 @@ class Membership(models.Model):
 
 
 class ClassRole(models.Model):
-    ROLE_OWNER = "owner"
-    ROLE_PUBLISHER = "publisher"
-    ROLE_CHOICES = [(ROLE_OWNER, "班级负责人"), (ROLE_PUBLISHER, "授权发布人")]
+    ROLE_TEACHER = "teacher"
+    ROLE_MONITOR = "monitor"
+    ROLE_CHOICES = [(ROLE_TEACHER, "老师"), (ROLE_MONITOR, "学委")]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)

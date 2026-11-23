@@ -22,7 +22,7 @@ def _is_owner(user, classroom) -> bool:
     if user.is_superuser:
         return True
     return ClassRole.objects.filter(
-        classroom=classroom, web_user=user, role=ClassRole.ROLE_OWNER
+        classroom=classroom, web_user=user, role=ClassRole.ROLE_TEACHER
     ).exists()
 
 

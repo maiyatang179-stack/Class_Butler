@@ -3,15 +3,11 @@
 from django.http import Http404
 
 from apps.notices.models import Notice
-from apps.notices.services import progress_counts
+from apps.notices.services import assignment_status, progress_counts
 from apps.roster import selectors as roster_selectors
 
 get_authorized_class = roster_selectors.get_authorized_class
 list_authorized_classes = roster_selectors.list_authorized_classes
-
-
-def class_summary(classroom) -> dict:
-    return {"classroom": classroom}
 
 
 def class_notices(classroom):
@@ -35,7 +31,6 @@ def notice_detail_data(notice) -> dict:
             "revision", "title", "due_at", "remind_at", "revision_reason", "created_at"
         )
     )
-    from apps.notices.services import assignment_status
 
     assignments = [
         {"assignment": a, "status": assignment_status(a)}

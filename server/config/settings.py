@@ -74,7 +74,7 @@ INSTALLED_APPS = [
     "apps.interpretation",
     "apps.workflows",
     "apps.console",
-    "apps.gateway_api",
+
 ]
 
 MIDDLEWARE = [

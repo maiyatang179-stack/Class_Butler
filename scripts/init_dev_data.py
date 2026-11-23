@@ -76,9 +76,9 @@ def ensure_roster(classroom, csv_name):
 
 def ensure_web_users(class_a, class_b):
     for username, classroom, role in (
-        ("owner_a", class_a, ClassRole.ROLE_OWNER),
-        ("owner_b", class_b, ClassRole.ROLE_OWNER),
-        ("teacher_a", class_a, ClassRole.ROLE_PUBLISHER),
+        ("owner_a", class_a, ClassRole.ROLE_TEACHER),
+        ("owner_b", class_b, ClassRole.ROLE_TEACHER),
+        ("teacher_a", class_a, ClassRole.ROLE_MONITOR),
     ):
         user, created = User.objects.get_or_create(username=username)
         if created:

@@ -10,31 +10,17 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from apps.console import selectors
+from apps.console.campus import home
 from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportForm
 from apps.console.models import PushDevice
 from apps.roster.csv_import import RosterFormatError, commit_roster, parse_roster_csv
-from apps.roster.models import ClassRole, Membership
+from apps.roster.models import Membership
+from apps.roster.permissions import can_manage_class, can_remind, is_admin
 from apps.workflows import class_actions
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
 
-def _is_owner(user, classroom) -> bool:
-    if user.is_superuser:
-        return True
-    return ClassRole.objects.filter(
-        classroom=classroom, web_user=user, role=ClassRole.ROLE_OWNER
-    ).exists()
-
-
-def _can_publish(user, classroom) -> bool:
-    if user.is_superuser:
-        return True
-    return ClassRole.objects.filter(classroom=classroom, web_user=user).exists()
-
-
 def login_view(request):
-    from apps.console.campus import home
-
     if request.user.is_authenticated:
         return home(request.user)
     error = ""
@@ -65,7 +51,8 @@ def overview(request):
     classes = classes.annotate(open_tasks=Count("assignment", filter=Q(
         assignment__done_at__isnull=True, assignment__revoked_at__isnull=True, assignment__notice__status="active"
     )))
-    return render(request, "console/overview.html", {"classes": classes})
+    return render(request, "console/overview.html",
+                  {"classes": classes, "is_admin": is_admin(request.user)})
 
 
 @login_required
@@ -80,7 +67,7 @@ def roster_page(request, class_id):
         {
             "classroom": classroom,
             "memberships": memberships,
-            "is_owner": _is_owner(request.user, classroom),
+            "can_manage": can_manage_class(request.user, classroom),
         },
     )
 
@@ -88,7 +75,7 @@ def roster_page(request, class_id):
 @login_required
 def roster_import(request, class_id):
     classroom = selectors.get_authorized_class(request.user, class_id)
-    if not _is_owner(request.user, classroom):
+    if not can_manage_class(request.user, classroom):
         raise Http404
     preview, errors, committed = None, [], False
     if request.method == "POST":
@@ -144,7 +131,8 @@ def notice_detail(request, class_id, code):
             "revisions": data["revisions"],
             "assignments": data["assignments"],
             "counts": data["counts"],
-            "can_publish": _can_publish(request.user, classroom),
+            "can_manage": can_manage_class(request.user, classroom),
+            "can_remind": can_remind(request.user, classroom),
         },
     )
 
@@ -153,8 +141,13 @@ def notice_detail(request, class_id, code):
 @require_POST
 def notice_action(request, class_id, code):
     classroom = selectors.get_authorized_class(request.user, class_id)
-    if not _can_publish(request.user, classroom):
-        raise Http404
+    action_name = request.POST.get("action", "")
+    if action_name == "remind":
+        if not can_remind(request.user, classroom):
+            raise Http404
+    elif action_name:
+        if not can_manage_class(request.user, classroom):
+            raise Http404
     notice = selectors.notice_or_404(classroom, code)
     form = NoticeActionForm(request.POST)
     if not form.is_valid():
@@ -189,6 +182,8 @@ def notice_action(request, class_id, code):
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "remind":
+        if notice.status != notice.STATUS_ACTIVE:
+            return render(request, "console/error.html", {"message": "通知已取消或归档，无法催办"}, status=409)
         notice.assignment_set.filter(done_at__isnull=True, revoked_at__isnull=True).update(nudged_at=timezone.now())
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
@@ -202,7 +197,7 @@ def notice_action(request, class_id, code):
 @require_POST
 def manual_mark(request, class_id, code):
     classroom = selectors.get_authorized_class(request.user, class_id)
-    if not _can_publish(request.user, classroom):
+    if not can_manage_class(request.user, classroom):
         raise Http404
     notice = selectors.notice_or_404(classroom, code)
     form = ManualMarkForm(request.POST)

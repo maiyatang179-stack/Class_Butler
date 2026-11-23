@@ -1,14 +1,15 @@
 """通知域服务：进度统计与通知状态操作。"""
 
+from zoneinfo import ZoneInfo
+
 from django.db import transaction
 from django.utils import timezone
 
-from apps.roster.models import AuditEvent
+from apps.notices.models import Assignment
+from apps.roster.models import AuditEvent, Membership
 
 
 def format_local(dt, tz_name: str) -> str:
-    from zoneinfo import ZoneInfo
-
     local = dt.astimezone(ZoneInfo(tz_name))
     return f"{local.month}月{local.day}日{local.hour:02d}:{local.minute:02d}"
 
@@ -50,9 +51,6 @@ def cancel_notice(notice, actor: str) -> None:
 
 def close_notice(notice, actor: str) -> None:
     """归档：由班委主动触发；closed 后迟交回执仍可处理。"""
-    from django.db import transaction
-
-    from apps.roster.models import AuditEvent
 
     with transaction.atomic():
         notice.status = "closed"
@@ -65,10 +63,6 @@ def close_notice(notice, actor: str) -> None:
 
 def add_recipient(notice, student, actor: str):
     """受众显式变更：增加收件人；名册日常变动不默默改动历史通知。"""
-    from django.db import transaction
-
-    from apps.notices.models import Assignment
-    from apps.roster.models import AuditEvent, Membership
 
     with transaction.atomic():
         membership = Membership.objects.filter(
@@ -94,10 +88,6 @@ def add_recipient(notice, student, actor: str):
 
 def remove_recipient(notice, student, actor: str):
     """受众显式变更：移除收件人 → revoked_at 标记，进度统计随之更新且可追溯。"""
-    from django.db import transaction
-
-    from apps.notices.models import Assignment
-    from apps.roster.models import AuditEvent
 
     with transaction.atomic():
         updated = Assignment.objects.filter(notice=notice, student=student, revoked_at__isnull=True).update(
@@ -113,9 +103,6 @@ def remove_recipient(notice, student, actor: str):
 
 def manual_mark(assignment, mark: str, actor: str):
     """老师人工更正回执记录：写审计（操作者/对象/变更摘要）。"""
-    from django.db import transaction
-
-    from apps.roster.models import AuditEvent
 
     with transaction.atomic():
         before = assignment_status(assignment)

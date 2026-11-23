@@ -25,10 +25,10 @@ def two_classes(db):
 
     user_a = User.objects.create_user("owner_a", password="pw")
     user_b = User.objects.create_user("owner_b", password="pw")
-    ClassRole.objects.create(classroom=class_a, web_user=user_a, role=ClassRole.ROLE_OWNER)
-    ClassRole.objects.create(classroom=class_b, web_user=user_b, role=ClassRole.ROLE_OWNER)
+    ClassRole.objects.create(classroom=class_a, web_user=user_a, role=ClassRole.ROLE_TEACHER)
+    ClassRole.objects.create(classroom=class_b, web_user=user_b, role=ClassRole.ROLE_TEACHER)
     teacher_a = User.objects.create_user("teacher_a", password="pw")
-    ClassRole.objects.create(classroom=class_a, web_user=teacher_a, role=ClassRole.ROLE_PUBLISHER)
+    ClassRole.objects.create(classroom=class_a, web_user=teacher_a, role=ClassRole.ROLE_MONITOR)
 
     return SimpleNamespace(
         class_a=class_a,

@@ -2,17 +2,14 @@ from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
 
-from apps.roster.models import ClassRole, Classroom, GroupChoice, GroupPlan, Membership
-
-
-def can_manage(user, classroom):
-    return user.is_superuser or ClassRole.objects.filter(classroom=classroom, web_user=user).exists()
+from apps.roster.models import Classroom, GroupChoice, GroupPlan, Membership
+from apps.roster.permissions import can_manage_class
 
 
 @transaction.atomic
 def change_groups(user, classroom_id, data):
     room = Classroom.objects.select_for_update().get(pk=classroom_id)
-    manager = can_manage(user, room)
+    manager = can_manage_class(user, room)
     action = data.get("action")
     if action in ("create", "close", "assign", "lock") and not manager:
         raise Http404

@@ -16,18 +16,34 @@ from django.views.decorators.http import require_POST
 
 from apps.console.models import ChatMessage
 from apps.roster.models import Classroom, Membership
-from apps.roster.selectors import authorized_class_ids, get_authorized_class
+from apps.roster.permissions import managed_class_ids, manages_any_class
+from apps.roster.selectors import get_authorized_class
+from apps.workflows.class_dashboard import overdue_notices_for
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
 from apps.workflows.web_notices import current_revisions, personal, preview, with_revision
 
 
 def home(user):
-    return redirect("console-overview" if authorized_class_ids(user) else "my-tasks")
+    return redirect("console-overview" if manages_any_class(user) else "my-tasks")
 
 
 def visible_rooms(user):
     joined = Membership.objects.filter(student__web_user=user, active=True).values("classroom_id")
-    return Classroom.objects.filter(Q(id__in=authorized_class_ids(user)) | Q(id__in=joined)).order_by("name", "pk")
+    return Classroom.objects.filter(Q(id__in=managed_class_ids(user)) | Q(id__in=joined)).order_by("name", "pk")
+
+
+def _tasks_version(rows) -> str:
+    """列表版本号：任务条数+本批任务最新的回执/催办/通知更新时间。
+
+    条数参与版本号：取消一条通知后任务从列表消失，即使剩余任务的最大
+    时间戳不变，版本号也会变化，客户端局部刷新才能移除该卡片。
+    """
+    latest = None
+    for a in rows:
+        for ts in (a.ack_at, a.done_at, a.nudged_at, a.notice.updated_at):
+            if ts and (latest is None or ts > latest):
+                latest = ts
+    return f"{len(rows)}|{latest.isoformat() if latest else 'empty'}"
 
 
 @login_required
@@ -38,8 +54,20 @@ def tasks(request):
         rows = rows.filter(done_at__isnull=False).order_by("-done_at")
     else:
         rows = rows.filter(done_at__isnull=True, notice__status="active").order_by("due", "pk")
+    if request.GET.get("fragment") == "1":
+        row_list = list(rows)
+        return render(request, "console/task_list.html",
+                      {"rows": row_list, "completed": completed, "now": timezone.now(),
+                       "data_version": _tasks_version(row_list)})
+    manage_rows = overdue_notices_for(request.user)
+    has_membership = Membership.objects.filter(
+        student__web_user=request.user, active=True).exists()
+    is_manager = bool(managed_class_ids(request.user))
     return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
-        "push_key": settings.WEB_PUSH_PUBLIC_KEY, "task_view": True, "classes": conversations(request.user)})
+        "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
+        "task_view": True, "classes": conversations(request.user),
+        "manage_rows": manage_rows, "has_membership": has_membership, "is_manager": is_manager,
+        "data_version": _tasks_version(rows)})
 
 
 @login_required
@@ -72,9 +100,18 @@ def rooms(request):
 
 
 @login_required
+def my_classes(request):
+    """学生只读班级页：班级名与自己所在的长期小组。"""
+    memberships = Membership.objects.filter(
+        student__web_user=request.user, active=True
+    ).select_related("classroom").order_by("classroom__name")
+    return render(request, "console/my_classes.html", {"memberships": memberships})
+
+
+@login_required
 def chat(request, class_id):
     room = get_object_or_404(visible_rooms(request.user), pk=class_id)
-    manager = class_id in authorized_class_ids(request.user)
+    manager = class_id in managed_class_ids(request.user)
     if request.method == "POST":
         text = request.POST.get("text", "").strip()
         try:

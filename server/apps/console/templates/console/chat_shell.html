@@ -5,12 +5,13 @@
 <body><main class="messenger {% if request.resolver_match.url_name == "class-chat" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
 <nav class="rail" aria-label="主要导航">
 <span class="identity" title="{{ user.get_full_name|default:user.username }}">{{ user.get_full_name|default:user.username|slice:":1" }}</span>
-<a class="{% if workspace_section == "chat" %}active{% endif %}" href="{% url 'chat-list' %}" aria-label="群聊" title="群聊"><i class="chat-icon"></i><span>群聊</span></a>
-<a class="{% if workspace_section == "tasks" %}active{% endif %}" href="{% url 'my-tasks' %}" title="我的待办"><i class="task-icon">✓</i><span>待办</span></a>
-{% if user.is_superuser or user.classrole_set.exists %}<a class="{% if workspace_section == "classes" %}active{% endif %}" href="{% url 'console-overview' %}" title="管理班级"><i class="class-icon">▦</i><span>班级</span></a>{% endif %}
-{% if user.is_superuser %}<a href="{% url 'ai-settings' %}" title="AI 设置"><span>AI 设置</span></a>{% endif %}<form class="rail-logout" method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button title="退出账号">退出</button></form></nav>
-<aside class="sidebar" aria-label="班级会话列表">
-<div class="side-top"><h1>群聊</h1><label class="search"><i></i><input id="group-search" type="search" placeholder="搜索群聊" aria-label="搜索群聊"></label></div>
+<a class="{% if workspace_section == "tasks" %}active{% endif %}" href="{% url 'my-tasks' %}" title="待办"><i class="task-icon">✓</i><span>待办</span></a>
+<a class="{% if workspace_section == "chat" %}active{% endif %}" href="{% url 'chat-list' %}" aria-label="消息" title="消息"><i class="chat-icon"></i><span>消息</span></a>
+<a class="{% if workspace_section == "classes" %}active{% endif %}" href="{% if nav_is_student_view %}{% url 'my-classes' %}{% else %}{% url 'console-overview' %}{% endif %}" title="班级"><i class="class-icon">▦</i><span>班级</span></a>
+<form class="rail-logout" method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button title="退出账号">退出</button></form></nav>
+{% if workspace_section == "chat" %}
+<aside class="sidebar" aria-label="消息列表">
+<div class="side-top"><h1>消息</h1><label class="search"><i></i><input id="group-search" type="search" placeholder="搜索群聊" aria-label="搜索群聊"></label></div>
 <div class="room-list">
 {% for c in workspace_rooms %}<a class="room-row {% if c.pk == classroom.pk %}selected{% endif %}" {% if c.pk == classroom.pk %}aria-current="page"{% endif %} href="{% url 'class-chat' c.pk %}" data-name="{{ c.name }}">
 <span class="group-avatar hue-{{ c.short_prefix|length|divisibleby:2|yesno:'a,b' }}" aria-hidden="true">{{ c.name|slice:":2" }}</span>
@@ -18,9 +19,11 @@
 {% if c.latest_at %}<time>{{ c.latest_at|date:"m/d" }}</time>{% endif %}</a>
 {% empty %}<p class="empty">尚未加入班级</p>{% endfor %}
 <p class="empty" id="no-match" hidden>没有匹配的群聊</p></div></aside>
+{% endif %}
 {% block pane %}{% endblock %}</main>
 <script>
 const search=document.querySelector('#group-search'), rooms=[...document.querySelectorAll('.room-row')];
+if(search){
 function filterRooms(){const q=search.value.trim().toLocaleLowerCase();for(const row of rooms)row.hidden=!row.dataset.name.toLocaleLowerCase().includes(q);document.querySelector('#no-match').hidden=!q||rooms.some(r=>!r.hidden)}
 search.addEventListener('input',filterRooms);
 try{
@@ -30,4 +33,5 @@ try{
  document.querySelector('.room-list').scrollTop=saved.scroll||0;
  addEventListener('pagehide',()=>sessionStorage.setItem(scope+'sidebar',JSON.stringify({query:search.value,scroll:document.querySelector('.room-list').scrollTop})));
 }catch{}
+}
 </script></body></html>

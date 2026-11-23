@@ -6,7 +6,8 @@ from datetime import timedelta
 from django.db import transaction
 
 from apps.notices.models import Assignment, Notice, NoticeRevision
-from apps.roster.models import AuditEvent, ClassRole, Classroom, GroupPlan, Membership
+from apps.roster.models import AuditEvent, Classroom, GroupPlan, Membership
+from apps.roster.permissions import can_publish
 
 
 class PublishError(Exception):
@@ -31,10 +32,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem) -> Notice
     with transaction.atomic():
         classroom = Classroom.objects.select_for_update().get(pk=classroom.pk)
 
-        authorized = author.is_superuser or ClassRole.objects.filter(
-            classroom=classroom, web_user=author
-        ).exists()
-        if not authorized:
+        if not can_publish(author, classroom):
             raise PublishError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
 
         group_plan = GroupPlan.objects.filter(classroom=classroom, active=True).first()

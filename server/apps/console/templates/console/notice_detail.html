@@ -7,9 +7,10 @@
 <p class="muted">当前版本 r{{ notice.current_revision }} · 进度：完成 {{ counts.done }} / 已确认 {{ counts.acked }} / 未确认 {{ counts.pending }}（应收 {{ counts.expected }}）</p>
 
 {% if notice.chatmessage %}<p class="muted">{{ notice.chatmessage.draft.source }}</p><p><a href="{% url 'class-chat' classroom.id %}?at={{ notice.chatmessage.pk }}#m{{ notice.chatmessage.pk }}">返回群内原通知</a></p>{% endif %}
-{% if can_publish %}
+{% if can_remind or can_manage %}
 <div class="card">
   <h3>操作</h3>
+  {% if can_manage %}
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="revise">
@@ -18,17 +19,22 @@
     <input name="title" placeholder="新标题（可选）">
     <button class="btn">修订</button>
   </form>
+  {% endif %}
+  {% if can_remind %}
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="remind">
-    <button class="btn" onclick="return confirm('将向全部未完成学生发送催办，确认？')">定向催办</button>
+    <button class="btn" onclick="return confirm('将向全部未完成学生发送催办，确认？')">催办</button>
   </form>
+  {% endif %}
+  {% if can_manage %}
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}<input type="hidden" name="action" value="close"><button class="btn btn-light">归档</button>
   </form>
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}<input type="hidden" name="action" value="cancel"><button class="btn btn-danger">取消</button>
   </form>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -45,7 +51,7 @@
 <div class="card">
   <h3>应收列表</h3>
   <table>
-    <tr><th>学号</th><th>姓名</th><th>状态</th><th>确认时间</th><th>完成时间</th>{% if can_publish %}<th>人工更正</th>{% endif %}</tr>
+    <tr><th>学号</th><th>姓名</th><th>状态</th><th>确认时间</th><th>完成时间</th>{% if can_manage %}<th>人工更正</th>{% endif %}</tr>
     {% for a in assignments %}
     <tr>
       <td>{{ a.assignment.student.student_no }}</td>
@@ -53,7 +59,7 @@
       <td><span class="tag {% if a.status == '自报完成' %}tag-ok{% elif a.status == '已确认待完成' %}tag-warn{% else %}tag-bad{% endif %}">{{ a.status }}</span></td>
       <td>{{ a.assignment.ack_at|default:"—" }}</td>
       <td>{{ a.assignment.done_at|default:"—" }}</td>
-      {% if can_publish %}
+      {% if can_manage %}
       <td>
         <form class="inline" method="post" action="{% url 'console-manual-mark' classroom.id notice.short_code %}">
           {% csrf_token %}

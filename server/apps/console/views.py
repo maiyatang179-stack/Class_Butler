@@ -66,7 +66,7 @@ def roster_page(request, class_id):
         {
             "classroom": classroom,
             "memberships": memberships,
-            "is_owner": can_manage_class(request.user, classroom),
+            "can_manage": can_manage_class(request.user, classroom),
         },
     )
 

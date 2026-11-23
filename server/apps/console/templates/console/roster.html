@@ -2,7 +2,7 @@
 {% block title %}{{ classroom.name }} - 班级与名册{% endblock %}
 {% block content %}
 <h1>{{ classroom.name }} · 班级与名册</h1>
-{% if is_owner %}
+{% if can_manage %}
 <p>
   <a class="btn" href="{% url 'console-roster-import' classroom.id %}">导入名册 CSV</a>
 </p>

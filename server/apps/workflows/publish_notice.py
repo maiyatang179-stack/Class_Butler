@@ -7,7 +7,7 @@ from django.db import transaction
 
 from apps.notices.models import Assignment, Notice, NoticeRevision
 from apps.roster.models import AuditEvent, Classroom, GroupPlan, Membership
-from apps.roster.permissions import can_publish as role_can_publish
+from apps.roster.permissions import can_publish
 
 
 class PublishError(Exception):
@@ -32,7 +32,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem) -> Notice
     with transaction.atomic():
         classroom = Classroom.objects.select_for_update().get(pk=classroom.pk)
 
-        if not role_can_publish(author, classroom):
+        if not can_publish(author, classroom):
             raise PublishError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
 
         group_plan = GroupPlan.objects.filter(classroom=classroom, active=True).first()

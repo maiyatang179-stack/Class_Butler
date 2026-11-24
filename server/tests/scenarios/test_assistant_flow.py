@@ -449,11 +449,12 @@ def test_past_time_keeps_location_too(two_classes, frozen_now):
 
 
 def test_extract_title_strips_leading_qian():
-    """B-4：“X点前”去掉时间后开头残留的“前/之前/以前”也要去掉。"""
+    """“X点前”的“前/之前/以前”跟随时间一起去掉；事项开头的字不动（C-2）。"""
     assert _extract_title("晚上8点前交作业") == "交作业"
     assert _extract_title("今晚11点前收集身份证复印件") == "收集身份证复印件"
     assert _extract_title("明天9点之前交表") == "交表"
-    assert _extract_title("以前的活动记录") == "的活动记录"
+    assert _extract_title("以前的活动记录") == "以前的活动记录", "开头无时间的“以前”不动"
+    assert _extract_title("前台领取材料明天9点") == "前台领取材料", "“前台”的“前”不动"
 
 
 def test_this_week_past_weekday_is_past(two_classes, frozen_now):
@@ -535,3 +536,54 @@ def test_student_task_list_shows_kai_shi(two_classes, frozen_now, student_user, 
     body = client.get(reverse("my-tasks")).content.decode()
     assert "开始 " in body, "集合通知的待办卡片应显示“开始 …”"
     assert "开班会" in body
+
+
+_C2_CASES = [
+    ("前台领取材料明天9点", datetime(2026, 11, 25, 9, 0), "前台领取材料"),
+    ("周五之前交报告", datetime(2026, 11, 27, 18, 0), "交报告"),
+    ("下周一前交表", datetime(2026, 11, 30, 18, 0), "交表"),
+    ("明天交表", datetime(2026, 11, 25, 18, 0), "交表"),
+    ("11月30日前交", datetime(2026, 11, 30, 18, 0), "交"),
+    ("晚上8点前交作业", datetime(2026, 11, 24, 20, 0), "交作业"),
+    ("今晚11点前收集身份证复印件", datetime(2026, 11, 24, 23, 0), "收集身份证复印件"),
+]
+
+
+@pytest.mark.parametrize("text,due,title", _C2_CASES)
+def test_parse_and_title_table(text, due, title):
+    parsed = _parse_when(text, _NOW_TUE, _TZ)
+    assert parsed is not None, f"{text} 应被解析为时间"
+    local = parsed.astimezone(ZoneInfo(_TZ))
+    assert (local.year, local.month, local.day, local.hour, local.minute) == (
+        due.year, due.month, due.day, due.hour, due.minute
+    ), f"{text} 解析为 {local}，应为 {due}"
+    assert _extract_title(text) == title, f"{text} 事项应为「{title}」"
+
+
+def test_date_only_flag_and_card_note(two_classes, frozen_now):
+    """C-3：只写日期时按 18:00，卡片注明（未写具体时间，按 18:00）。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "周五之前交报告", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING, "事项与时间都有，应直接进入确认"
+    assert draft.slots.get("date_only") is True
+    card = confirmation_card(draft, frozen_now)
+    assert "截止：11月27日 18:00（未写具体时间，按 18:00）" in card
+    assert "事项：交报告" in card
+
+
+def test_full_time_overrides_date_only_note(two_classes, frozen_now):
+    """补写具体时间后，卡片不再显示按 18:00 的标注。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "周五之前交报告", frozen_now)
+    draft = edit_field(draft, "due_at", frozen_now)
+    draft = handle_text(draft, "11月27日 20:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = confirmation_card(draft, frozen_now)
+    assert "按 18:00" not in card
+    assert "截止：11月27日 20:00" in card

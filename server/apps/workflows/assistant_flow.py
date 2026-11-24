@@ -45,18 +45,24 @@ _REMIND_RE = re.compile(r"^(?:提前)?(\d{1,3})(小时|分钟|天)$")
 
 _MERIDIEM = r"(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)"
 _MINUTE = r"(半|一刻|三刻|\d{1,2})?分?"
+_BEFORE = r"(?:之前|以前|前)?"
 
 _ABS_RE = re.compile(
-    r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE
+    r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
 )
 _REL_RE = re.compile(
-    r"(今天|今晚|明天|明晚|明日|后天)\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE
+    r"(今天|今晚|明天|明晚|明日|后天)\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
 )
 _WEEK_RE = re.compile(
-    r"(下)?(本|这)?周([一二三四五六日天])\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE
+    r"(下)?(本|这)?周([一二三四五六日天])\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
 )
-_TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE)
-_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE)
+_TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
+_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
+_ABS_DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日" + _BEFORE)
+_REL_DATE_RE = re.compile(r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
+_WEEK_DATE_RE = re.compile(r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
+DATE_ONLY_PATTERNS = (_ABS_DATE_RE, _REL_DATE_RE, _WEEK_DATE_RE)
+DEFAULT_DATE_HOUR = 18
 _LOCATION_RE = re.compile(
     r"(?:到|在)([^，。,；、\s]{1,24}?)(?=集合|上课|开会|报到|参加|考试|签到|领取|培训|活动|讨论|集合完)"
 )
@@ -127,6 +133,15 @@ def _adjust_hour(hour: int, meridiem: str | None, evening: bool = False) -> tupl
 
 def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
     """规则解析中文时间表达式，返回 UTC 时间；解析不出或越界返回 None。"""
+    return parse_when_detail(text, now, tz_name)[0]
+
+
+def parse_when_detail(text: str, now: datetime, tz_name: str) -> tuple[datetime | None, bool]:
+    """规则解析中文时间表达式，返回 (UTC 时间, 是否只写了日期)。
+
+    只写日期、不写几点（“周五之前”“明天交表”）按当天 18:00 处理，
+    与快捷选项一致（C-3）；解析不出或越界返回 (None, False)。
+    """
     text = text.strip()
     tz = ZoneInfo(tz_name)
     local_now = now.astimezone(tz)
@@ -137,16 +152,16 @@ def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
         minute = _minute_value(minute_raw)
         adjusted = _adjust_hour(int(hour), meridiem)
         if minute is None or adjusted is None or not 1 <= int(month) <= 12 or not 1 <= int(day) <= 31:
-            return None
+            return None, False
         hour, extra_days = adjusted
         try:
             due = datetime(int(year or local_now.year), int(month), int(day), hour, minute, tzinfo=tz)
         except ValueError:
-            return None
+            return None, False
         due += timedelta(days=extra_days)
         if year is None and due <= now:
             due = due.replace(year=due.year + 1)
-        return _utc(due)
+        return _utc(due), False
 
     match = _REL_RE.search(text)
     if match:
@@ -154,11 +169,11 @@ def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
         minute = _minute_value(minute_raw)
         adjusted = _adjust_hour(int(hour), meridiem, evening=day_word in ("今晚", "明晚"))
         if minute is None or adjusted is None:
-            return None
+            return None, False
         hour, extra_days = adjusted
         offset = _DAY_OFFSETS[day_word] + extra_days
         due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=offset)
-        return _utc(due)
+        return _utc(due), False
 
     match = _WEEK_RE.search(text)
     if match:
@@ -166,7 +181,7 @@ def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
         minute = _minute_value(minute_raw)
         adjusted = _adjust_hour(int(hour), meridiem)
         if minute is None or adjusted is None:
-            return None
+            return None, False
         hour, extra_days = adjusted
         target_wd = WEEKDAY_NAMES[f"周{weekday}"]
         if next_week:
@@ -180,7 +195,7 @@ def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
                 days_ahead = 7
         days_ahead += extra_days
         due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=days_ahead)
-        return _utc(due)
+        return _utc(due), False
 
     match = _TIME_ONLY_MER_RE.search(text)
     if match:
@@ -189,17 +204,56 @@ def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
     else:
         match = _TIME_ONLY_RE.search(text)
         if not match:
-            return None
+            return _date_only(text, local_now, now)
         hour, minute_raw, meridiem = int(match.group(1)), match.group(2), None
     minute = _minute_value(minute_raw)
     adjusted = _adjust_hour(hour, meridiem)
     if minute is None or adjusted is None:
-        return None
+        return None, False
     hour, extra_days = adjusted
     due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=extra_days)
     if due <= local_now:
         due += timedelta(days=1)
-    return _utc(due)
+    return _utc(due), False
+
+
+def _date_only(text: str, local_now: datetime, now: datetime) -> tuple[datetime | None, bool]:
+    """只写日期不写几点的分支：按当天 18:00 处理（C-3）。"""
+    match = _ABS_DATE_RE.search(text)
+    if match:
+        year, month, day = match.groups()
+        if not 1 <= int(month) <= 12 or not 1 <= int(day) <= 31:
+            return None, False
+        try:
+            due = datetime(int(year or local_now.year), int(month), int(day),
+                           DEFAULT_DATE_HOUR, 0, tzinfo=local_now.tzinfo)
+        except ValueError:
+            return None, False
+        if year is None and due <= now:
+            due = due.replace(year=due.year + 1)
+        return _utc(due), True
+
+    match = _REL_DATE_RE.search(text)
+    if match:
+        offset = _DAY_OFFSETS[match.group(1)]
+        due = local_now.replace(hour=DEFAULT_DATE_HOUR, minute=0, second=0, microsecond=0) + timedelta(days=offset)
+        return _utc(due), True
+
+    match = _WEEK_DATE_RE.search(text)
+    if match:
+        next_week, scope, weekday = match.groups()
+        target_wd = WEEKDAY_NAMES[f"周{weekday}"]
+        if next_week:
+            days_ahead = (7 - local_now.weekday()) + target_wd
+        elif scope:
+            days_ahead = target_wd - local_now.weekday()
+        else:
+            days_ahead = (target_wd - local_now.weekday()) % 7
+            if days_ahead == 0 and (local_now.hour, local_now.minute) >= (DEFAULT_DATE_HOUR, 0):
+                days_ahead = 7
+        due = local_now.replace(hour=DEFAULT_DATE_HOUR, minute=0, second=0, microsecond=0) + timedelta(days=days_ahead)
+        return _utc(due), True
+    return None, False
 
 
 def extract_location(text: str) -> str:
@@ -211,13 +265,13 @@ def extract_location(text: str) -> str:
 def extract_title(text: str) -> str:
     """去掉时间与地点短语后剩余部分作为事项标题。
 
-    “X点前”去掉时间后会残留“前/之前/以前”，一并去掉（B-4）。
+    “X点前”的“前/之前/以前”已并入时间正则一起去掉（C-2），
+    事项开头的字（如“前台”）不动；只写日期的部分也一并去掉（C-3）。
     """
     cleaned = text
-    for pattern in (_ABS_RE, _REL_RE, _WEEK_RE, _TIME_ONLY_MER_RE, _TIME_ONLY_RE):
+    for pattern in (_ABS_RE, _REL_RE, _WEEK_RE, _TIME_ONLY_MER_RE, _TIME_ONLY_RE, *DATE_ONLY_PATTERNS):
         cleaned = pattern.sub("", cleaned)
     cleaned = _LOCATION_RE.sub("", cleaned)
-    cleaned = re.sub(r"^(以前|之前|前)+", "", cleaned.strip())
     return cleaned.strip(" ，。,；;、")
 
 
@@ -349,7 +403,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
         return draft
 
     tz = draft.classroom.timezone
-    parsed_when = parse_when(text, now, tz)
+    parsed_when, date_only = parse_when_detail(text, now, tz)
     location = extract_location(text)
     title_candidate = extract_title(text)
     slots = dict(draft.slots)
@@ -371,6 +425,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
                      [label for label, _ in due_at_choices(now, tz)])
                 return draft
             slots["due_at"] = _iso(parsed_when)
+            slots["date_only"] = date_only
         elif asking == "title":
             slots["title"] = title_candidate or text
         elif asking == "location":
@@ -396,6 +451,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
                  [label for label, _ in due_at_choices(now, tz)])
             return draft
         slots["due_at"] = _iso(parsed_when)
+        slots["date_only"] = date_only
     if location and _needs(draft, "location") and not slots.get("location"):
         slots["location"] = location
     if title_candidate and not slots.get("title"):
@@ -551,7 +607,8 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     due = _load_due(slots)
     if due is not None:
         local = _local(due, classroom.timezone)
-        lines.append(f"{time_label(draft.template)}：{local.month}月{local.day}日 {local.hour:02d}:{local.minute:02d}")
+        note = "（未写具体时间，按 18:00）" if slots.get("date_only") else ""
+        lines.append(f"{time_label(draft.template)}：{local.month}月{local.day}日 {local.hour:02d}:{local.minute:02d}{note}")
     labels = {"location": "地点", "materials": "材料", "link": "链接", "submit_method": "提交方式"}
     for key, label in labels.items():
         if slots.get(key):

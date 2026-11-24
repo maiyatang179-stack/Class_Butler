@@ -1,0 +1,85 @@
+{% extends "console/chat_shell.html" %}{% block pane %}
+<section class="conversation assistant-window" data-state="{{ draft.status }}">
+<div class="thread-head"><a class="back" href="{% url 'my-tasks' %}" aria-label="返回待办">‹</a><h2>班务助手</h2>
+{% if classes|length > 1 or not classroom %}
+<form method="post" class="class-switch" action="{% url 'assistant-chat' %}" id="class-switch">{% csrf_token %}
+<input type="hidden" name="action" value="class"><input type="hidden" name="request_id" value="{{ request_id }}">
+<label class="current-class" for="class-id-select">班级</label>
+<select name="class_id" id="class-id-select" aria-label="选择班级">
+{% if not classroom %}<option value="" selected>请选择班级</option>{% endif %}
+{% for c in classes %}<option value="{{ c.pk }}" {% if classroom and c.pk == classroom.pk %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+</select></form>
+{% elif classroom %}<span class="current-class">{{ classroom.name }}</span>{% endif %}
+{% if draft.status == 'collecting' or draft.status == 'confirming' %}
+<form method="post" class="restart-form inline" action="{% url 'assistant-chat' %}" id="restart-form">{% csrf_token %}
+<input type="hidden" name="action" value="discard"><input type="hidden" name="request_id" value="{{ request_id }}">
+<button class="btn btn-light" type="submit" id="restart-btn">重新开始</button></form>{% endif %}</div>
+<div id="history" tabindex="0" aria-label="助手对话"><div id="feed">
+{% for turn in turns %}
+{% ifchanged turn.created_at|date:"Y-m-d H:i" %}<time class="stamp">{{ turn.created_at|date:"m月d日 H:i" }}</time>{% endifchanged %}
+<article class="line {% if turn.role == 'user' %}mine{% endif %}">
+{% if turn.role == 'user' %}<span class="avatar" aria-hidden="true">{{ user.get_full_name|default:user.username|slice:":1" }}</span>
+{% else %}<span class="group-avatar assistant-avatar" aria-hidden="true">助</span>{% endif %}
+<div class="message-stack">
+<span class="sender">{% if turn.role == 'user' %}{{ user.get_full_name|default:user.username }}{% else %}班务助手{% endif %}</span>
+<div class="bubble">{{ turn.text }}</div>
+{% if turn.role == 'assistant' and turn.choices and turn == asking_turn %}
+<div class="choice-row" aria-label="快捷选项">
+{% for choice in turn.choices %}
+<form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
+<input type="hidden" name="action" value="choice"><input type="hidden" name="request_id" value="{{ request_id }}">
+<input type="hidden" name="value" value="{{ choice }}">
+<button class="btn btn-light" type="submit">{{ choice }}</button></form>
+{% endfor %}</div>{% endif %}
+{% if confirm_turn and turn.pk == confirm_turn.pk %}
+<div class="confirm-card">
+<div class="confirm-actions">
+<form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
+<input type="hidden" name="action" value="confirm"><input type="hidden" name="request_id" value="{{ request_id }}">
+<button class="btn" type="submit">确认发布</button></form>
+{% for key, label in editable %}
+<form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
+<input type="hidden" name="action" value="edit"><input type="hidden" name="request_id" value="{{ request_id }}">
+<input type="hidden" name="field" value="{{ key }}">
+<button class="btn btn-light" type="submit">修改{{ label }}</button></form>
+{% endfor %}
+
+</div></div>{% endif %}
+{% if draft.status == 'published' and turn.pk == published_turn.pk %}
+<div class="published-link"><a href="{% url 'console-notice-detail' draft.classroom.pk draft.notice.short_code %}">查看通知详情 ›</a></div>{% endif %}
+</div></article>
+{% empty %}<p class="empty">还没有对话</p>{% endfor %}
+</div></div>
+<div class="composer">
+{% if classroom %}
+<nav class="template-row" aria-label="通知模板">
+{% for key, label in templates %}
+<form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
+<input type="hidden" name="action" value="template"><input type="hidden" name="request_id" value="{{ request_id }}">
+<input type="hidden" name="key" value="{{ key }}">
+<button class="btn template-btn" type="submit">{{ label }}</button></form>
+{% endfor %}</nav>
+{% endif %}
+<form method="post" id="compose" action="{% url 'assistant-chat' %}">{% csrf_token %}
+<input type="hidden" name="action" value="text"><input type="hidden" name="request_id" value="{{ request_id }}">
+<textarea id="chat-text" name="text" aria-label="发给班务助手" placeholder="{% if classroom %}输入要发的通知…{% else %}先选择班级{% endif %}" rows="2" maxlength="4000" required></textarea>
+<div class="sendbar"><small>Enter 发送</small><button class="send" type="submit">发送</button></div>
+</form></div></section>
+<script>
+(function(){
+ const historyPane=document.getElementById('history');
+ if(historyPane) historyPane.scrollTop=historyPane.scrollHeight;
+ const composer=document.getElementById('chat-text');
+ if(composer) composer.addEventListener('keydown',e=>{if(e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229 && matchMedia('(pointer:fine)').matches){e.preventDefault();if(composer.value.trim())composer.form.requestSubmit()}});
+ const switcher=document.getElementById('class-switch');
+ if(switcher) switcher.querySelector('select').addEventListener('change',function(){
+  {% if draft.template or draft.slots %}if(!confirm('切换班级将放弃当前未完成的草稿，确定切换？')){this.form.reset();this.blur();return;}{% endif %}
+  this.form.submit();
+ });
+ const restart=document.getElementById('restart-btn');
+ if(restart) restart.addEventListener('click',e=>{
+  if(!confirm('放弃当前草稿，重新开始？')) e.preventDefault();
+ });
+})();
+</script>
+{% endblock %}

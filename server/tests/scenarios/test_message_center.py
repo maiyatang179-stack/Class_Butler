@@ -7,7 +7,7 @@ import pytest
 from django.urls import reverse
 
 from apps.chat.models import DirectMessage
-from apps.roster.models import Membership, Student
+from apps.roster.models import AuditEvent, Membership, Student
 from apps.workflows.publish_notice import PublishItem, publish_notice
 
 pytestmark = pytest.mark.django_db
@@ -77,9 +77,34 @@ def test_assistant_inbox_renders_card(two_classes, student_user, client):
     client.force_login(student_user)
     body = client.get(reverse("assistant-inbox")).content.decode()
     assert "物流一班 · WL-001" in body
-    assert "【物流一班｜WL-001】提交实训报告，截止 11月26日 18:00。" in body
+    assert "提交实训报告，截止 11月26日 18:00。" in body
+    inbox_feed = body.partition('<div id="feed">')[2]
+    assert "【物流一班｜WL-001】提交实训报告" not in inbox_feed, "正文第一行已显示班级与编号，不再重复前缀"
     assert "我已完成" in body
     assert notice.short_code in body
+
+
+def test_cancel_notice_twice_is_idempotent(two_classes, student_user, client):
+    from apps.workflows.class_actions import cancel_notice as class_cancel_notice
+
+    notice = _publish(two_classes)
+    assert class_cancel_notice(notice, actor=two_classes.user_a.username, actor_user=two_classes.user_a)
+    dm_count = DirectMessage.objects.filter(notice=notice, kind="cancel").count()
+    audit_count = AuditEvent.objects.filter(object_ref=notice.short_code, action="notice.cancel").count()
+    assert class_cancel_notice(notice, actor=two_classes.user_a.username, actor_user=two_classes.user_a) is False
+    assert DirectMessage.objects.filter(notice=notice, kind="cancel").count() == dm_count, "重复取消不得再发私聊"
+    assert AuditEvent.objects.filter(object_ref=notice.short_code, action="notice.cancel").count() == audit_count
+
+
+def test_cancel_view_returns_409_when_not_active(two_classes, student_user, client):
+    notice = _publish(two_classes)
+    client.force_login(two_classes.user_a)
+    url = reverse("console-notice-action", args=[two_classes.class_a.pk, notice.short_code])
+    resp = client.post(url, {"action": "cancel", "expected_revision": ""})
+    assert resp.status_code == 302
+    resp = client.post(url, {"action": "cancel", "expected_revision": ""})
+    assert resp.status_code == 409, "重复取消应返回 409"
+    assert "通知已取消或已归档" in resp.content.decode()
 
 
 def test_student_cannot_see_others_messages(two_classes, student_user, client, django_user_model):

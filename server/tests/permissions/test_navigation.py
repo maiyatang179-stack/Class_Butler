@@ -74,10 +74,16 @@ def test_chat_list_label_is_messages(two_classes, client):
     assert "消息" in nav
 
 
-def test_navigation_has_four_entries_max(two_classes, client, django_user_model):
+def test_navigation_has_five_entries_for_manager(two_classes, client, django_user_model):
     admin = django_user_model.objects.create_superuser("nav-admin2", password="pw")
     client.force_login(admin)
     nav = client.get("/tasks/").content.decode()
-    for label in ("<span>待办</span>", "<span>消息</span>", "<span>班级</span>"):
+    for label in ("<span>待办</span>", "<span>消息</span>", "<span>助手</span>", "<span>班级</span>"):
         assert label in nav
-    assert "<span>助手</span>" not in nav, "第 5 批之前不得出现助手入口"
+
+
+def test_navigation_has_no_assistant_entry_for_student(two_classes, client, django_user_model):
+    user = _student(django_user_model, two_classes, "nav-student2")
+    client.force_login(user)
+    nav = client.get("/tasks/").content.decode()
+    assert "<span>助手</span>" not in nav, "学生不得看到助手入口"

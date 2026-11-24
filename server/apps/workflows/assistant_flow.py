@@ -1,0 +1,654 @@
+"""班务助手对话窗口的流程编排：选班、选模板、逐项追问与确认发布。
+
+对话状态由 chat.AssistantDraft 承载，每轮输入与助手回复都记为一条
+AssistantTurn；console 入口只调用本模块，不写业务逻辑。字段提取全部
+使用规则（时间表达式、地点短语、关键词猜模板），AI 不参与。
+"""
+
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from django.db import transaction
+from django.utils import timezone
+
+from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
+from apps.roster.models import Membership
+from apps.roster.permissions import can_publish, managed_class_ids
+from apps.workflows.notice_templates import (
+    TEMPLATES,
+    due_at_choices,
+    duration_text,
+    effective_remind,
+    field_of,
+    guess_template,
+    next_missing,
+    remind_text,
+    time_label,
+    with_defaults,
+)
+from apps.workflows.publish_notice import PublishItem, publish_notice
+
+DETAILS_FIELDS = ("location", "materials", "link", "submit_method")
+
+WEEKDAY_NAMES = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4, "周六": 5, "周日": 6, "周天": 6}
+
+TIME_RETRY_MESSAGE = "没看懂这个时间，请写成'11月26日 18:00'或点下面的选项"
+PAST_TIME_MESSAGE = "这个时间已经过去了，请重新输入"
+CONFIRMING_GUIDE_MESSAGE = "必填项已齐，请在上方确认卡片里发布，或点“修改…”调整某一项。"
+REMIND_RETRY_MESSAGE = "没看懂这个提醒设置，请写成‘2小时’这样的时长，或点下面的选项"
+
+REMIND_CHOICES = ("提前 1 小时", "提前 2 小时", "提前 1 天", "不提醒")
+_REMIND_RE = re.compile(r"^(?:提前)?(\d{1,3})(小时|分钟|天)$")
+
+_MERIDIEM = r"(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)"
+_MINUTE = r"(半|一刻|三刻|\d{1,2})?分?"
+_BEFORE = r"(?:之前|以前|前)?"
+
+_ABS_RE = re.compile(
+    r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
+)
+_REL_RE = re.compile(
+    r"(今天|今晚|明天|明晚|明日|后天)\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
+)
+_WEEK_RE = re.compile(
+    r"(下)?(本|这)?周([一二三四五六日天])\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
+)
+_TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
+_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
+_ABS_DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日" + _BEFORE)
+_REL_DATE_RE = re.compile(r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
+_WEEK_DATE_RE = re.compile(r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
+DATE_ONLY_PATTERNS = (_ABS_DATE_RE, _REL_DATE_RE, _WEEK_DATE_RE)
+DEFAULT_DATE_HOUR = 18
+_LOCATION_RE = re.compile(
+    r"(?:到|在)([^，。,；、\s]{1,24}?)(?=集合|上课|开会|报到|参加|考试|签到|领取|培训|活动|讨论|集合完)"
+)
+_AFTERNOON_WORDS = ("午后", "下午", "傍晚", "晚上", "晚", "中午")
+_EVENING_WORDS = ("晚", "晚上", "傍晚", "今晚", "明晚")
+_DAY_OFFSETS = {"今天": 0, "今晚": 0, "明天": 1, "明晚": 1, "明日": 1, "后天": 2}
+
+
+class FlowError(Exception):
+    def __init__(self, code: str, message: str):
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
+@dataclass
+class ConfirmResult:
+    notice: object
+    sent: int
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt.astimezone(ZoneInfo("UTC"))
+
+
+def _local(dt: datetime, tz_name: str) -> datetime:
+    return dt.astimezone(ZoneInfo(tz_name))
+
+
+def _iso(dt: datetime) -> str:
+    return _utc(dt).isoformat()
+
+
+def _load_due(slots: dict) -> datetime | None:
+    raw = slots.get("due_at")
+    if not raw:
+        return None
+    return datetime.fromisoformat(raw)
+
+
+def _minute_value(raw: str | None) -> int | None:
+    """分钟解析：支持数字、半（30）、一刻（15）、三刻（45）；越界返回 None。"""
+    if raw is None or raw == "":
+        return 0
+    table = {"半": 30, "一刻": 15, "三刻": 45}
+    if raw in table:
+        return table[raw]
+    minute = int(raw)
+    return minute if 0 <= minute <= 59 else None
+
+
+def _adjust_hour(hour: int, meridiem: str | None, evening: bool = False) -> tuple[int, int] | None:
+    """统一上下午换算，返回 (小时, 顺延天数)；越界返回 None。
+
+    24 点和晚上 12 点按次日 0 点；“点”后跟 25 点、60 分这类越界值不算时间。
+    """
+    if hour == 24:
+        return 0, 1
+    is_evening = evening or meridiem in _EVENING_WORDS
+    if hour == 12 and is_evening:
+        return 0, 1
+    if (meridiem in _AFTERNOON_WORDS or evening) and 0 < hour < 12:
+        hour += 12
+    if hour > 23:
+        return None
+    return hour, 0
+
+
+def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
+    """规则解析中文时间表达式，返回 UTC 时间；解析不出或越界返回 None。"""
+    return parse_when_detail(text, now, tz_name)[0]
+
+
+def parse_when_detail(text: str, now: datetime, tz_name: str) -> tuple[datetime | None, bool]:
+    """规则解析中文时间表达式，返回 (UTC 时间, 是否只写了日期)。
+
+    只写日期、不写几点（“周五之前”“明天交表”）按当天 18:00 处理，
+    与快捷选项一致（C-3）；解析不出或越界返回 (None, False)。
+    """
+    text = text.strip()
+    tz = ZoneInfo(tz_name)
+    local_now = now.astimezone(tz)
+
+    match = _ABS_RE.search(text)
+    if match:
+        year, month, day, meridiem, hour, minute_raw = match.groups()
+        minute = _minute_value(minute_raw)
+        adjusted = _adjust_hour(int(hour), meridiem)
+        if minute is None or adjusted is None or not 1 <= int(month) <= 12 or not 1 <= int(day) <= 31:
+            return None, False
+        hour, extra_days = adjusted
+        try:
+            due = datetime(int(year or local_now.year), int(month), int(day), hour, minute, tzinfo=tz)
+        except ValueError:
+            return None, False
+        due += timedelta(days=extra_days)
+        if year is None and due <= now:
+            due = due.replace(year=due.year + 1)
+        return _utc(due), False
+
+    match = _REL_RE.search(text)
+    if match:
+        day_word, meridiem, hour, minute_raw = match.groups()
+        minute = _minute_value(minute_raw)
+        adjusted = _adjust_hour(int(hour), meridiem, evening=day_word in ("今晚", "明晚"))
+        if minute is None or adjusted is None:
+            return None, False
+        hour, extra_days = adjusted
+        offset = _DAY_OFFSETS[day_word] + extra_days
+        due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=offset)
+        return _utc(due), False
+
+    match = _WEEK_RE.search(text)
+    if match:
+        next_week, scope, weekday, meridiem, hour, minute_raw = match.groups()
+        minute = _minute_value(minute_raw)
+        adjusted = _adjust_hour(int(hour), meridiem)
+        if minute is None or adjusted is None:
+            return None, False
+        hour, extra_days = adjusted
+        target_wd = WEEKDAY_NAMES[f"周{weekday}"]
+        if next_week:
+            days_ahead = (7 - local_now.weekday()) + target_wd
+        elif scope:
+            # 带“本/这”的星期指本周：已过（含跨到昨天）就返回过去时间，交上层按“已经过去”处理
+            days_ahead = target_wd - local_now.weekday()
+        else:
+            days_ahead = (target_wd - local_now.weekday()) % 7
+            if days_ahead == 0 and (local_now.hour, local_now.minute) >= (hour, minute):
+                days_ahead = 7
+        days_ahead += extra_days
+        due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=days_ahead)
+        return _utc(due), False
+
+    match = _TIME_ONLY_MER_RE.search(text)
+    if match:
+        meridiem, hour, minute_raw = match.groups()
+        hour, minute_raw, meridiem = int(hour), minute_raw, meridiem
+    else:
+        match = _TIME_ONLY_RE.search(text)
+        if not match:
+            return _date_only(text, local_now, now)
+        hour, minute_raw, meridiem = int(match.group(1)), match.group(2), None
+    minute = _minute_value(minute_raw)
+    adjusted = _adjust_hour(hour, meridiem)
+    if minute is None or adjusted is None:
+        return None, False
+    hour, extra_days = adjusted
+    due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=extra_days)
+    if due <= local_now:
+        due += timedelta(days=1)
+    return _utc(due), False
+
+
+def _date_only(text: str, local_now: datetime, now: datetime) -> tuple[datetime | None, bool]:
+    """只写日期不写几点的分支：按当天 18:00 处理（C-3）。"""
+    match = _ABS_DATE_RE.search(text)
+    if match:
+        year, month, day = match.groups()
+        if not 1 <= int(month) <= 12 or not 1 <= int(day) <= 31:
+            return None, False
+        try:
+            due = datetime(int(year or local_now.year), int(month), int(day),
+                           DEFAULT_DATE_HOUR, 0, tzinfo=local_now.tzinfo)
+        except ValueError:
+            return None, False
+        if year is None and due <= now:
+            due = due.replace(year=due.year + 1)
+        return _utc(due), True
+
+    match = _REL_DATE_RE.search(text)
+    if match:
+        offset = _DAY_OFFSETS[match.group(1)]
+        due = local_now.replace(hour=DEFAULT_DATE_HOUR, minute=0, second=0, microsecond=0) + timedelta(days=offset)
+        return _utc(due), True
+
+    match = _WEEK_DATE_RE.search(text)
+    if match:
+        next_week, scope, weekday = match.groups()
+        target_wd = WEEKDAY_NAMES[f"周{weekday}"]
+        if next_week:
+            days_ahead = (7 - local_now.weekday()) + target_wd
+        elif scope:
+            days_ahead = target_wd - local_now.weekday()
+        else:
+            days_ahead = (target_wd - local_now.weekday()) % 7
+            if days_ahead == 0 and (local_now.hour, local_now.minute) >= (DEFAULT_DATE_HOUR, 0):
+                days_ahead = 7
+        due = local_now.replace(hour=DEFAULT_DATE_HOUR, minute=0, second=0, microsecond=0) + timedelta(days=days_ahead)
+        return _utc(due), True
+    return None, False
+
+
+def extract_location(text: str) -> str:
+    """提取“到教1-222集合”式地点短语；提不出返回空串。"""
+    match = _LOCATION_RE.search(text)
+    return match.group(1).strip() if match else ""
+
+
+def extract_title(text: str) -> str:
+    """去掉时间与地点短语后剩余部分作为事项标题。
+
+    “X点前”的“前/之前/以前”已并入时间正则一起去掉（C-2），
+    事项开头的字（如“前台”）不动；只写日期的部分也一并去掉（C-3）。
+    """
+    cleaned = text
+    for pattern in (_ABS_RE, _REL_RE, _WEEK_RE, _TIME_ONLY_MER_RE, _TIME_ONLY_RE, *DATE_ONLY_PATTERNS):
+        cleaned = pattern.sub("", cleaned)
+    cleaned = _LOCATION_RE.sub("", cleaned)
+    return cleaned.strip(" ，。,；;、")
+
+
+def _needs(draft: AssistantDraft, field: str) -> bool:
+    return draft.template in TEMPLATES and field in {f.key for f in TEMPLATES[draft.template].fields}
+
+
+def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None,
+         kind: str = "") -> AssistantTurn:
+    """记一条对话消息；带快捷选项的消息默认 kind=ask，页面据此显示按钮。"""
+    if not kind:
+        kind = AssistantTurn.KIND_ASK if choices else AssistantTurn.KIND_REPLY
+    return AssistantTurn.objects.create(
+        draft=draft, role=role, text=text, choices=choices or [], kind=kind
+    )
+
+
+def _asking_turn(draft: AssistantDraft, field) -> None:
+    choices = []
+    if field.key == "due_at":
+        choices = [label for label, _ in due_at_choices(timezone.now(), draft.classroom.timezone)]
+    elif field.key == "remind_before":
+        choices = list(REMIND_CHOICES)
+    draft.asking = field.key
+    draft.status = AssistantDraft.STATUS_COLLECTING
+    draft.save(update_fields=["asking", "status", "updated_at"])
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, field.question, choices, kind=AssistantTurn.KIND_ASK)
+
+
+def start_or_resume(user) -> AssistantDraft:
+    """返回该用户进行中的草稿；没有就新建，只管一个班时自动选班。"""
+    draft = AssistantDraft.objects.filter(
+        user=user, status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING]
+    ).first()
+    if draft:
+        return draft
+    classroom = None
+    class_ids = managed_class_ids(user)
+    if len(class_ids) == 1:
+        classroom = _first_classroom(class_ids)
+    draft = AssistantDraft.objects.create(user=user, classroom=classroom)
+    if classroom is None:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "你好，我是班务助手。先在右上角选一个班级。")
+    else:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "你好，我是班务助手。点下面的模板或直接说要发什么通知。")
+    return draft
+
+
+def _first_classroom(class_ids):
+    from apps.roster.models import Classroom
+
+    return Classroom.objects.filter(pk=next(iter(class_ids))).first()
+
+
+def choose_class(draft: AssistantDraft, classroom) -> AssistantDraft:
+    """选班：校验 can_publish 后写入草稿。"""
+    if not can_publish(draft.user, classroom):
+        raise FlowError("CHOOSE_CLASS_FORBIDDEN", "你在本班没有发布权限")
+    draft.classroom = classroom
+    draft.save(update_fields=["classroom", "updated_at"])
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, f"已切换到 {classroom.name}。点模板或直接说要发什么通知。")
+    return draft
+
+
+def choose_template(draft: AssistantDraft, key: str, now: datetime | None = None) -> AssistantDraft:
+    """设置模板并开始逐项追问；已有的槽位值尽量保留。"""
+    if key not in TEMPLATES:
+        raise FlowError("UNKNOWN_TEMPLATE", "未知的通知模板")
+    now = now or timezone.now()
+    draft.template = key
+    draft.status = AssistantDraft.STATUS_COLLECTING
+    draft.asking = ""
+    draft.save(update_fields=["template", "status", "asking", "updated_at"])
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, f"好的，按「{TEMPLATES[key].label}」来。")
+    _advance(draft, now)
+    return draft
+
+
+STALE_CHOICE_MESSAGE = "这个选项已过期，请看最下面的问题"
+
+
+def answer_choice(draft: AssistantDraft, value: str, now: datetime | None = None) -> AssistantDraft:
+    """处理快捷选项点击：value 必须是当前追问那条消息的选项之一。
+
+    旧消息下的选项或草稿不在追问时一律拒绝，不写入 slots（C-1）。
+    """
+    now = now or timezone.now()
+    value = value.strip()
+    draft = AssistantDraft.objects.get(pk=draft.pk)
+    current_ask = draft.turns.filter(
+        role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK
+    ).last()
+    if not draft.asking or current_ask is None or value not in (current_ask.choices or []):
+        _say(draft, AssistantTurn.ROLE_USER, value)
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, STALE_CHOICE_MESSAGE)
+        return draft
+    return handle_text(draft, value, now)
+
+
+def _keep_extracted(draft: AssistantDraft, slots: dict, title_candidate: str, location: str) -> None:
+    """过去时间分支返回前，先把已提取到的事项、地点写进 slots（B-3）。"""
+    if title_candidate and not slots.get("title"):
+        slots["title"] = title_candidate
+    if location and _needs(draft, "location") and not slots.get("location"):
+        slots["location"] = location
+
+
+def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -> AssistantDraft:
+    """用户输入文字：先当作当前追问字段的答案，再按规则提取补齐其余缺项。"""
+    now = now or timezone.now()
+    text = text.strip()
+    if not text:
+        return draft
+    draft = AssistantDraft.objects.get(pk=draft.pk)
+    _say(draft, AssistantTurn.ROLE_USER, text)
+
+    if draft.classroom is None:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "请先选择要在哪个班发通知。")
+        return draft
+
+    if not draft.template:
+        key = guess_template(text)
+        draft.template = key
+        draft.save(update_fields=["template", "updated_at"])
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, f"看起来是「{TEMPLATES[key].label}」，按这个模板继续。")
+
+    if draft.status == AssistantDraft.STATUS_CONFIRMING:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, CONFIRMING_GUIDE_MESSAGE)
+        return draft
+
+    tz = draft.classroom.timezone
+    parsed_when, date_only = parse_when_detail(text, now, tz)
+    location = extract_location(text)
+    title_candidate = extract_title(text)
+    slots = dict(draft.slots)
+    asking = draft.asking
+
+    if asking:
+        if asking == "due_at":
+            if parsed_when is None:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, TIME_RETRY_MESSAGE,
+                     [label for label, _ in due_at_choices(now, tz)])
+                return draft
+            if parsed_when <= now:
+                _keep_extracted(draft, slots, title_candidate, location)
+                slots["due_at"] = ""
+                draft.slots = slots
+                draft.asking = "due_at"
+                draft.save(update_fields=["slots", "asking", "updated_at"])
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, PAST_TIME_MESSAGE,
+                     [label for label, _ in due_at_choices(now, tz)])
+                return draft
+            slots["due_at"] = _iso(parsed_when)
+            slots["date_only"] = date_only
+        elif asking == "title":
+            slots["title"] = title_candidate or text
+        elif asking == "location":
+            slots["location"] = location or text
+        elif asking == "remind_before":
+            minutes = parse_remind(text)
+            if minutes is None:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, REMIND_RETRY_MESSAGE, list(REMIND_CHOICES))
+                return draft
+            slots["remind_before"] = minutes
+        else:
+            slots[asking] = text
+        asking = ""
+
+    if parsed_when is not None and not slots.get("due_at"):
+        if parsed_when <= now:
+            _keep_extracted(draft, slots, title_candidate, location)
+            slots["due_at"] = ""
+            draft.slots = slots
+            draft.asking = "due_at"
+            draft.save(update_fields=["slots", "asking", "updated_at"])
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, PAST_TIME_MESSAGE,
+                 [label for label, _ in due_at_choices(now, tz)])
+            return draft
+        slots["due_at"] = _iso(parsed_when)
+        slots["date_only"] = date_only
+    if location and _needs(draft, "location") and not slots.get("location"):
+        slots["location"] = location
+    if title_candidate and not slots.get("title"):
+        slots["title"] = title_candidate
+
+    draft.slots = slots
+    draft.asking = asking
+    draft.status = AssistantDraft.STATUS_COLLECTING
+    draft.save(update_fields=["slots", "asking", "status", "updated_at"])
+    _advance(draft, now)
+    return draft
+
+
+def parse_remind(text: str) -> int | None:
+    """解析提醒时长，返回分钟数；“不提醒”返回 0；解析不出返回 None。
+
+    支持快捷选项原文（“提前 1 小时”）与“N小时 / N分钟 / N天”。
+    """
+    cleaned = text.strip().replace(" ", "").replace("　", "")
+    if cleaned == "不提醒":
+        return 0
+    match = _REMIND_RE.match(cleaned)
+    if not match:
+        return None
+    value, unit = int(match.group(1)), match.group(2)
+    minutes = value * (60 if unit == "小时" else 1440 if unit == "天" else 1)
+    return minutes if 0 < minutes <= 1440 else None
+
+
+def edit_field(draft: AssistantDraft, field: str, now: datetime | None = None) -> AssistantDraft:
+    """确认卡片上点“修改某项”：回到 collecting，只追问这一项。"""
+    now = now or timezone.now()
+    if draft.status != AssistantDraft.STATUS_CONFIRMING:
+        raise FlowError("NOT_CONFIRMING", "只有待确认的草稿才能修改")
+    try:
+        spec = field_of(draft.template, field)
+    except KeyError:
+        raise FlowError("UNKNOWN_FIELD", "当前模板没有这个字段") from None
+    _asking_turn(draft, spec)
+    return draft
+
+
+def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> ConfirmResult | None:
+    """确认发布：锁草稿的同一事务里复验权限、发布、建群消息、标记已发布。
+
+    卡片生成后时间已过时（A-16）不发布：草稿退回追问时间并回复提示，
+    返回 None 表示本次未发布。
+    """
+    now = now or timezone.now()
+    with transaction.atomic():
+        locked = AssistantDraft.objects.select_for_update().get(pk=draft.pk)
+        if locked.status == AssistantDraft.STATUS_PUBLISHED:
+            return ConfirmResult(locked.notice, _dm_count(locked.notice))
+        if locked.status != AssistantDraft.STATUS_CONFIRMING:
+            raise FlowError("NOT_CONFIRMING", "必填项还没补齐，暂时不能发布")
+        if not can_publish(user, locked.classroom):
+            raise FlowError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
+
+        slots, _filled = with_defaults(locked.template, locked.slots)
+        due = _load_due(slots)
+        if due is not None and due <= now:
+            locked.slots = dict(locked.slots, due_at="")
+            locked.status = AssistantDraft.STATUS_COLLECTING
+            locked.asking = "due_at"
+            locked.save(update_fields=["slots", "status", "asking", "updated_at"])
+            _say(locked, AssistantTurn.ROLE_ASSISTANT, PAST_TIME_MESSAGE,
+                 [label for label, _ in due_at_choices(now, locked.classroom.timezone)],
+                 kind=AssistantTurn.KIND_ASK)
+            return None
+        remind = slots.get("remind_before")
+        if remind is not None and int(remind) and due is not None:
+            remind, _adjusted = effective_remind(int(remind), due, now)
+        elif remind is not None:
+            remind = int(remind) or None
+        details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
+
+        notice = publish_notice(
+            classroom=locked.classroom,
+            author=user,
+            item=PublishItem(
+                title=slots["title"],
+                audience_type="class",
+                audience_label="",
+                due_at=due,
+                remind_before_minutes=int(remind) if remind is not None else None,
+                evidence=slots["title"],
+            ),
+            template=locked.template,
+            details=details,
+        )
+        ChatMessage.objects.create(
+            classroom=locked.classroom,
+            author=user,
+            text=f"发布了通知：{slots['title']}",
+            notice=notice,
+            is_request=False,
+            request_id=uuid.uuid4(),
+        )
+        locked.status = AssistantDraft.STATUS_PUBLISHED
+        locked.notice = notice
+        locked.asking = ""
+        locked.save(update_fields=["status", "notice", "asking", "updated_at"])
+        sent = _dm_count(notice)
+        _say(locked, AssistantTurn.ROLE_ASSISTANT,
+             f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
+             kind=AssistantTurn.KIND_PUBLISHED)
+        return ConfirmResult(notice, sent)
+
+
+def discard(draft: AssistantDraft) -> AssistantDraft:
+    """放弃草稿：标为 discarded，之后可以开始新草稿。"""
+    draft.status = AssistantDraft.STATUS_DISCARDED
+    draft.asking = ""
+    draft.save(update_fields=["status", "asking", "updated_at"])
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, "已放弃本次草稿。")
+    return draft
+
+
+def _dm_count(notice) -> int:
+    return DirectMessage.objects.filter(notice=notice, kind="new").count()
+
+
+def _advance(draft: AssistantDraft, now: datetime) -> None:
+    """都齐了就进入确认并给卡片；否则追问下一个缺少的必填项。"""
+    field = next_missing(draft.template, draft.slots)
+    if field is not None:
+        _asking_turn(draft, field)
+        return
+    due = _load_due(draft.slots)
+    if due is not None and due <= now:
+        draft.slots["due_at"] = ""
+        draft.asking = "due_at"
+        draft.save(update_fields=["slots", "asking", "updated_at"])
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, PAST_TIME_MESSAGE,
+             [label for label, _ in due_at_choices(now, draft.classroom.timezone)])
+        return
+    draft.status = AssistantDraft.STATUS_CONFIRMING
+    draft.asking = ""
+    draft.save(update_fields=["status", "asking", "updated_at"])
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, confirmation_card(draft, now), kind=AssistantTurn.KIND_CARD)
+
+
+def ensure_card(draft: AssistantDraft, now: datetime | None = None) -> AssistantTurn | None:
+    """B-8 兜底：草稿待确认但找不到 card 消息时补发一张并返回。
+
+    kind 迁移前的旧草稿所有消息都是 reply，找不到确认卡片；
+    页面加载时调用本函数恢复“确认发布”等按钮（C-4：入口层只调用，不建消息）。
+    """
+    if draft.status != AssistantDraft.STATUS_CONFIRMING:
+        return None
+    card = draft.turns.filter(
+        role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_CARD
+    ).last()
+    if card is not None:
+        return card
+    return _say(draft, AssistantTurn.ROLE_ASSISTANT,
+                confirmation_card(draft, now), kind=AssistantTurn.KIND_CARD)
+
+
+def post_reply(draft: AssistantDraft, text: str) -> None:
+    """入口层转发的一条普通回复（如 FlowError 提示）。"""
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, text)
+
+
+def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str:
+    """确认卡片文案：班级、对象、事项、时间、地点、材料、链接与提醒。
+
+    提醒行显示实际生效的值（B-5）：来不及的档位自动降档并注明。
+    """
+    now = now or timezone.now()
+    slots, filled = with_defaults(draft.template, draft.slots)
+    classroom = draft.classroom
+    audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
+    lines = [f"班级：{classroom.name}", f"对象：全班 {audience_count} 人", f"事项：{slots['title']}"]
+    due = _load_due(slots)
+    if due is not None:
+        local = _local(due, classroom.timezone)
+        note = "（未写具体时间，按 18:00）" if slots.get("date_only") else ""
+        lines.append(f"{time_label(draft.template)}：{local.month}月{local.day}日 {local.hour:02d}:{local.minute:02d}{note}")
+    labels = {"location": "地点", "materials": "材料", "link": "链接", "submit_method": "提交方式"}
+    for key, label in labels.items():
+        if slots.get(key):
+            lines.append(f"{label}：{slots[key]}")
+    remind = slots.get("remind_before")
+    if remind is not None and int(remind) and due is not None:
+        effective, adjusted = effective_remind(int(remind), due, now)
+        defaulted = any(f.key == "remind_before" for f in filled)
+        if effective is None:
+            lines.append(f"提醒：不提醒（离{time_label(draft.template)}不足 "
+                         f"{duration_text(int(remind))}，已自动调整）")
+        elif adjusted:
+            lines.append(f"提醒：{remind_text(effective, draft.template)}（离"
+                         f"{time_label(draft.template)}不足 {duration_text(int(remind))}，已自动调整）")
+        else:
+            suffix = "（默认）" if defaulted else ""
+            lines.append(f"提醒：{remind_text(effective, draft.template)}{suffix}")
+    elif remind is not None:
+        lines.append(f"提醒：{remind_text(int(remind), draft.template)}")
+    lines.append("确认无误请点“确认发布”。")
+    return "\n".join(lines)

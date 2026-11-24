@@ -1,6 +1,6 @@
 <div data-version="{{ data_version|default:'empty' }}">
 {% for a in rows %}<article class="card notice"><span class="muted">{{ a.classroom.name }} · {{ a.notice.short_code }}</span>
-<h2>{{ a.title }}</h2><p>截止 {{ a.due|date:"m月d日 H:i" }}　
+<h2>{{ a.title }}</h2><p>{{ a.time_label }} {{ a.due|date:"m月d日 H:i" }}　
 {% if a.done_at %}已完成{% elif a.due < now %}<b>已逾期</b>{% elif a.nudged_at or a.reminder and a.reminder <= now %}<b>待办提醒</b>{% elif a.ack_at %}已收到{% else %}待确认{% endif %}</p>
 <div class="actions">{% if not a.done_at %}
 <form method="post" action="{% url 'task-receipt' a.pk %}">{% csrf_token %}

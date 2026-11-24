@@ -50,7 +50,7 @@ def cancel_notice(notice, actor: str) -> None:
 
 
 def close_notice(notice, actor: str) -> None:
-    """归档：由班委主动触发；closed 后迟交回执仍可处理。"""
+    """归档：不再接受回执，也不再提醒。"""
 
     with transaction.atomic():
         notice.status = "closed"

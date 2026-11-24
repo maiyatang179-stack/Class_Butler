@@ -1,21 +1,20 @@
 from django.urls import path
 
-from apps.console import ai_settings, campus, groups, reminders, views
+from apps.console import ai_settings, assistant_window, campus, groups, reminders, views
 
 urlpatterns = [
     path("classes/<uuid:class_id>/groups/", groups.group_page, name="class-groups"),
     path("settings/ai/", ai_settings.settings_page, name="ai-settings"),
     path("service-worker.js", reminders.service_worker, name="service-worker"),
     path("tasks/push/", reminders.subscription, name="push-subscription"),
-    path("chats/<uuid:class_id>/retry/<int:pk>/", campus.retry_request, name="chat-retry"),
     path("tasks/", campus.tasks, name="my-tasks"),
     path("tasks/<uuid:pk>/receipt/", campus.receipt, name="task-receipt"),
     path("chats/", campus.rooms, name="chat-list"),
     path("messages/assistant/", campus.assistant_inbox, name="assistant-inbox"),
+    path("assistant/", assistant_window.assistant_chat, name="assistant-chat"),
 
     path("my-classes/", campus.my_classes, name="my-classes"),
     path("chats/<uuid:class_id>/", campus.chat, name="class-chat"),
-    path("chats/<uuid:class_id>/publish/<int:pk>/", campus.confirm, name="chat-confirm"),
 
     path("", views.login_view, name="console-login"),
     path("logout/", views.logout_view, name="console-logout"),

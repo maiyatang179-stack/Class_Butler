@@ -1,0 +1,589 @@
+"""班务助手对话流程：猜模板、逐项追问、时间校验、确认发布。"""
+
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.utils import timezone as djtz
+
+from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
+from apps.roster.models import Membership, Student
+from apps.workflows.assistant_flow import (
+    FlowError,
+    choose_class,
+    choose_template,
+    confirm,
+    discard,
+    edit_field,
+    handle_text,
+    start_or_resume,
+)
+from apps.workflows.assistant_flow import (
+    extract_title as _extract_title,
+)
+from apps.workflows.assistant_flow import (
+    parse_when as _parse_when,
+)
+
+pytestmark = pytest.mark.django_db
+
+_NOW = datetime(2026, 11, 23, 9, 0, 0, tzinfo=UTC)  # 周一 17:00 北京时间
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    monkeypatch.setattr(djtz, "now", lambda: _NOW)
+    return _NOW
+
+
+@pytest.fixture
+def student_user(two_classes, django_user_model):
+    user = django_user_model.objects.create_user("stu_flow", password="pw")
+    student = Student.objects.create(student_no="S300", name="流程学生", web_user=user)
+    Membership.objects.create(classroom=two_classes.class_a, student=student)
+    return user
+
+
+def _start(two_classes, now):
+    return start_or_resume(two_classes.user_a)
+
+
+def _last_assistant_text(draft):
+    return draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).last().text
+
+
+def _last_choices(draft):
+    return draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).last().choices
+
+
+def test_start_or_resume_auto_selects_single_class(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    assert draft.classroom == two_classes.class_a
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    draft2 = start_or_resume(two_classes.user_a)
+    assert draft2.pk == draft.pk
+
+
+def test_start_or_resume_keeps_class_for_multi_class_manager(two_classes, frozen_now):
+    from apps.roster.models import ClassRole
+    from apps.workflows.assistant_flow import start_or_resume as start
+
+    both = two_classes.user_a
+    ClassRole.objects.create(classroom=two_classes.class_b, web_user=both, role=ClassRole.ROLE_MONITOR)
+    draft = start(both)
+    assert draft.classroom is None
+    greeting = draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).first().text
+    assert "先在右上角选一个班级" in greeting, "多班未选班时问候语应引导选班"
+
+
+def test_handle_text_guesses_template_from_keywords(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = handle_text(draft, "明天交作业", frozen_now)
+    assert draft.template == "homework"
+    draft2 = start_or_resume(two_classes.user_b)
+    draft2 = handle_text(draft2, "填问卷", frozen_now)
+    assert draft2.template == "signup"
+
+
+def test_follow_ups_ask_one_field_at_a_time_in_order(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    assert draft.asking == "title"
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    assert draft.asking == "due_at"
+    assert _last_choices(draft) == ["今天 18:00", "明天 18:00", "本周五 18:00"]
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = _last_assistant_text(draft)
+    assert "事项：提交实训报告" in card
+    assert "提醒：截止前 2 小时（默认）" in card
+    assert "已按默认设置" not in card, "A-20：提醒只显示一行"
+
+
+def test_unparsable_time_asks_same_field_again(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "运动会", frozen_now)
+    assert draft.asking == "due_at"
+    draft = handle_text(draft, "尽快", frozen_now)
+    assert draft.asking == "due_at"
+    assert "没看懂这个时间" in _last_assistant_text(draft)
+
+
+def test_past_time_is_rejected(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "运动会", frozen_now)
+    draft = handle_text(draft, "2026年11月1日 8:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    assert draft.asking == "due_at"
+    assert "这个时间已经过去了" in _last_assistant_text(draft)
+
+
+def test_no_year_past_date_rolls_to_next_year(two_classes, frozen_now):
+    """A-14：没写年份且日期已过时算明年，不算过去。"""
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "运动会", frozen_now)
+    draft = handle_text(draft, "1月5日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["due_at"].startswith("2027-01-05")
+
+
+def test_edit_field_returns_to_collecting_for_one_field(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    draft = edit_field(draft, "due_at", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    assert draft.asking == "due_at"
+    draft = handle_text(draft, "11月27日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    draft.refresh_from_db()
+    assert draft.slots["due_at"].startswith("2026-11-27T")
+
+
+def test_confirm_publishes_once(two_classes, frozen_now, student_user):
+    from apps.notices.models import Notice
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    result = confirm(draft, two_classes.user_a)
+    again = confirm(draft, two_classes.user_a)
+    assert again.notice == result.notice
+    assert Notice.objects.count() == 1
+    assert ChatMessage.objects.filter(notice=result.notice).count() == 1
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_PUBLISHED
+
+
+def test_confirm_without_permission_fails(two_classes, frozen_now, student_user):
+    from apps.notices.models import Notice
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "运动会", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    with pytest.raises(FlowError) as exc:
+        confirm(draft, two_classes.user_b)
+    assert exc.value.code == "PUBLISH_FORBIDDEN"
+    assert Notice.objects.count() == 0
+    assert ChatMessage.objects.count() == 0
+
+
+def test_full_gathering_flow_publishes_with_details(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = handle_text(draft, "明晚8点到教1-222集合上课", frozen_now)
+    assert draft.template == "gathering"
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = _last_assistant_text(draft)
+    assert "事项：集合上课" in card
+    assert "地点：教1-222" in card
+
+    result = confirm(draft, two_classes.user_a)
+    notice = result.notice
+    assert notice.template == "gathering"
+    revision = notice.noticerevision_set.get(revision=1)
+    assert revision.details["location"] == "教1-222"
+
+    group_message = ChatMessage.objects.get(classroom=two_classes.class_a, notice=notice)
+    assert group_message.text == "发布了通知：集合上课"
+    assert group_message.is_request is False
+
+    dm = DirectMessage.objects.get(recipient=student_user, notice=notice, kind="new")
+    assert "地点：教1-222" in dm.text
+    assert result.sent == 1
+
+
+def test_discard_marks_draft_discarded(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = discard(draft)
+    assert draft.status == AssistantDraft.STATUS_DISCARDED
+    fresh = start_or_resume(two_classes.user_a)
+    assert fresh.pk != draft.pk
+
+
+def test_choose_class_rejects_user_without_permission(two_classes, frozen_now):
+    draft = start_or_resume(two_classes.user_b)
+    with pytest.raises(FlowError) as exc:
+        choose_class(draft, two_classes.class_a)
+    assert exc.value.code == "CHOOSE_CLASS_FORBIDDEN"
+
+
+
+def test_reminder_before_past_dropped(two_classes, frozen_now, student_user):
+    from datetime import timedelta
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    due = _NOW + timedelta(minutes=30)
+    draft.slots["due_at"] = due.isoformat()
+    draft.status = AssistantDraft.STATUS_CONFIRMING
+    draft.save(update_fields=["slots", "status"])
+    result = confirm(draft, two_classes.user_a)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    assert revision.remind_at is None
+
+
+_TZ = "Asia/Shanghai"
+_NOW_TUE = datetime(2026, 11, 24, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+
+PARSE_CASES = [
+    ("下周一 9点", datetime(2026, 11, 30, 9, 0)),
+    ("本周五 18:00", datetime(2026, 11, 27, 18, 0)),
+    ("后天上午10点半", datetime(2026, 11, 26, 10, 30)),
+    ("明天下午3点一刻", datetime(2026, 11, 25, 15, 15)),
+    ("明天下午3点三刻", datetime(2026, 11, 25, 15, 45)),
+    ("明天24点", datetime(2026, 11, 26, 0, 0)),
+    ("今晚12点", datetime(2026, 11, 25, 0, 0)),
+    ("明天25点", None),
+    ("8点60", None),
+    ("晚上8点前交", datetime(2026, 11, 24, 20, 0)),
+    ("8点", datetime(2026, 11, 25, 8, 0)),
+    ("注意以下3点", None),
+    ("点名", None),
+    ("1月5日 18:00", datetime(2027, 1, 5, 18, 0)),
+    ("2026年1月5日 18:00", datetime(2026, 1, 5, 18, 0)),
+]
+
+
+@pytest.mark.parametrize("text,expected", PARSE_CASES)
+def test_parse_when_table(text, expected):
+    parsed = _parse_when(text, _NOW_TUE, _TZ)
+    if expected is None:
+        assert parsed is None, f"{text} 不应被解析为时间"
+    else:
+        assert parsed is not None, f"{text} 应被解析为时间"
+        local = _local(parsed)
+        assert (local.year, local.month, local.day, local.hour, local.minute) == (
+            expected.year, expected.month, expected.day, expected.hour, expected.minute
+        ), f"{text} 解析为 {local}，应为 {expected}"
+
+
+def _local(dt):
+    return dt.astimezone(ZoneInfo("Asia/Shanghai"))
+
+
+def test_extract_title_leaves_no_time_debris():
+    assert _extract_title("后天上午10点半集合") == "集合"
+    assert _extract_title("明天下午3点一刻交材料") == "交材料"
+    assert _extract_title("晚上8点前交") == "交"
+    assert "半" not in _extract_title("后天上午10点半集合")
+    assert "点名" == _extract_title("点名")
+
+
+def test_remind_before_edit_parse_and_confirm(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+
+    draft = edit_field(draft, "remind_before", frozen_now)
+    assert draft.asking == "remind_before"
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    assert _last_choices(draft) == ["提前 1 小时", "提前 2 小时", "提前 1 天", "不提醒"]
+
+    draft = handle_text(draft, "3小时", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["remind_before"] == 180
+    card = _last_assistant_text(draft)
+    assert "提醒：截止前 3 小时" in card
+    assert "（默认）" not in card, "用户改过提醒后不应带“（默认）”"
+
+    result = confirm(draft, two_classes.user_a)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    due = datetime.fromisoformat(draft.slots["due_at"])
+    assert revision.remind_at is not None
+    assert (due - revision.remind_at).total_seconds() == 180 * 60
+
+
+def test_remind_no_reminder_stores_zero(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    draft = edit_field(draft, "remind_before", frozen_now)
+    draft = handle_text(draft, "不提醒", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["remind_before"] == 0
+    card = _last_assistant_text(draft)
+    assert "提醒：不提醒" in card
+    result = confirm(draft, two_classes.user_a)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    assert revision.remind_at is None
+
+
+def test_remind_quick_choice_text_is_parsed(two_classes, frozen_now):
+    from apps.workflows.assistant_flow import parse_remind
+
+    assert parse_remind("提前 1 小时") == 60
+    assert parse_remind("提前 1 天") == 1440
+    assert parse_remind("30分钟") == 30
+    assert parse_remind("2小时") == 120
+    assert parse_remind("不提醒") == 0
+    assert parse_remind("尽快") is None
+    assert parse_remind("提前 5 天") is None
+
+
+def test_remind_parse_failure_reasks_same_field(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    draft = edit_field(draft, "remind_before", frozen_now)
+    draft = handle_text(draft, "尽快", frozen_now)
+    assert draft.asking == "remind_before", "解析失败应继续追问提醒"
+    assert "没看懂这个提醒设置" in _last_assistant_text(draft)
+    assert draft.slots.get("remind_before") != "尽快", "不能把原文存进 slots"
+
+
+def test_edit_field_rejects_unknown_or_missing_field(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    with pytest.raises(FlowError) as exc:
+        edit_field(draft, "xxx", frozen_now)
+    assert exc.value.code == "UNKNOWN_FIELD"
+    with pytest.raises(FlowError) as exc:
+        edit_field(draft, "location", frozen_now)
+    assert exc.value.code == "UNKNOWN_FIELD"
+
+
+def test_homework_submit_method_can_be_filled_when_empty(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    draft = edit_field(draft, "submit_method", frozen_now)
+    assert draft.asking == "submit_method", "提交方式为空也应可修改"
+    draft = handle_text(draft, "学习通拍照提交", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    result = confirm(draft, two_classes.user_a)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    assert revision.details["submit_method"] == "学习通拍照提交"
+
+
+def test_turn_kinds_are_recorded(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    ask_turn = draft.turns.filter(kind=AssistantTurn.KIND_ASK).last()
+    assert ask_turn is not None and ask_turn.text == "要通知的事项是什么？"
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    card_turn = draft.turns.filter(kind=AssistantTurn.KIND_CARD).last()
+    assert card_turn is not None and card_turn.text.startswith("班级：")
+    reply_turn = draft.turns.filter(kind=AssistantTurn.KIND_REPLY).last()
+    assert reply_turn is not None, "普通问候语应记为 reply"
+    result = confirm(draft, two_classes.user_a)
+    published_turn = draft.turns.filter(kind=AssistantTurn.KIND_PUBLISHED).last()
+    assert published_turn is not None and str(result.sent) in published_turn.text
+
+
+def test_confirm_rejects_expired_card_time(two_classes, frozen_now, student_user):
+    """A-16：卡片生成后时间已过，确认时不发布、退回追问时间。"""
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+
+    from datetime import timedelta as _td
+
+    later = frozen_now + _td(days=5)
+    result = confirm(draft, two_classes.user_a, now=later)
+    assert result is None, "时间已过不应发布"
+    from apps.notices.models import Notice
+
+    assert Notice.objects.count() == 0
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    assert draft.asking == "due_at"
+    assert "这个时间已经过去了" in _last_assistant_text(draft)
+
+
+def test_confirm_after_rejection_works_with_new_time(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    from datetime import timedelta as _td
+
+    later = frozen_now + _td(days=5)
+    assert confirm(draft, two_classes.user_a, now=later) is None
+    draft = handle_text(draft, "12月10日 18:00", later)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    result = confirm(draft, two_classes.user_a, now=later)
+    assert result is not None and result.notice is not None
+
+
+def test_past_time_keeps_extracted_title_and_location(two_classes, frozen_now):
+    """B-3：第一句时间已过时，事项与地点先写进 slots 再追问时间。"""
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "今天早上7点交实验报告", frozen_now)
+    assert draft.asking == "due_at"
+    assert draft.slots.get("title") == "交实验报告", "事项应保留，不再重新追问"
+    draft = handle_text(draft, "11月27日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["title"] == "交实验报告"
+
+
+def test_past_time_keeps_location_too(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = handle_text(draft, "今天早上7点到教1-222集合上课", frozen_now)
+    assert draft.template == "gathering"
+    assert draft.asking == "due_at"
+    assert draft.slots.get("title") == "集合上课"
+    assert draft.slots.get("location") == "教1-222"
+    draft = handle_text(draft, "11月27日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+
+
+def test_extract_title_strips_leading_qian():
+    """“X点前”的“前/之前/以前”跟随时间一起去掉；事项开头的字不动（C-2）。"""
+    assert _extract_title("晚上8点前交作业") == "交作业"
+    assert _extract_title("今晚11点前收集身份证复印件") == "收集身份证复印件"
+    assert _extract_title("明天9点之前交表") == "交表"
+    assert _extract_title("以前的活动记录") == "以前的活动记录", "开头无时间的“以前”不动"
+    assert _extract_title("前台领取材料明天9点") == "前台领取材料", "“前台”的“前”不动"
+
+
+def test_this_week_past_weekday_is_past(two_classes, frozen_now):
+    """B-7：带“本/这”的星期已过按过去处理；不带前缀的顺延下周。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tz = "Asia/Shanghai"
+    tuesday = datetime(2026, 11, 24, 10, 0, tzinfo=ZoneInfo(tz))
+    this_monday = _parse_when("这周一 9点", tuesday, tz)
+    assert this_monday is not None and this_monday <= tuesday, "这周一(11-23)已过应解析为过去"
+    ben_monday = _parse_when("本周一 9点", tuesday, tz)
+    assert ben_monday is not None and ben_monday <= tuesday
+    plain_monday = _parse_when("周一 9点", tuesday, tz)
+    assert plain_monday is not None and plain_monday > tuesday, "不带前缀的周一应顺延到下周(11-30)"
+    local = plain_monday.astimezone(ZoneInfo(tz))
+    assert (local.month, local.day) == (11, 30)
+    draft = _start(two_classes, tuesday)
+    draft = choose_template(draft, "other", tuesday)
+    draft = handle_text(draft, "运动会", tuesday)
+    draft = handle_text(draft, "这周一 9点", tuesday)
+    assert draft.asking == "due_at", "这周一已过应按过去时间重新追问"
+    assert "这个时间已经过去了" in _last_assistant_text(draft)
+
+
+def test_effective_remind_falls_back_when_default_too_late(two_classes, frozen_now, student_user):
+    """B-5：今晚 23 点截止的收材料，默认 1 天来不及，降档为 2 小时。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "materials", frozen_now)
+    draft = handle_text(draft, "今晚11点前收集身份证复印件", frozen_now)
+    assert draft.asking == "materials", "时间已过前事项已保留，接下来追问材料"
+    assert draft.slots.get("title") == "收集身份证复印件", "事项不带“前”字"
+    draft = handle_text(draft, "身份证复印件", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = confirmation_card(draft, frozen_now)
+    assert "提醒：截止前 2 小时（离截止不足 1 天，已自动调整）" in card
+    assert "截止前 1 天（默认）" not in card
+
+    result = confirm(draft, two_classes.user_a, now=frozen_now)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    due = datetime.fromisoformat(draft.slots["due_at"])
+    assert revision.remind_at is not None
+    assert abs((due - revision.remind_at).total_seconds() - 120 * 60) < 1, "remind_at 应为截止前 2 小时"
+
+
+def test_manual_remind_too_late_also_adjusts(two_classes, frozen_now, student_user):
+    """B-5：老师手动设置来不及的提醒也自动降档并在卡片说明。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "交实验报告", frozen_now)
+    draft = handle_text(draft, "今晚11点半", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    draft = edit_field(draft, "remind_before", frozen_now)
+    draft = handle_text(draft, "提前 1 天", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = confirmation_card(draft, frozen_now)
+    assert "已自动调整" in card
+    result = confirm(draft, two_classes.user_a, now=frozen_now)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    assert revision.remind_at is not None
+    due = datetime.fromisoformat(draft.slots["due_at"])
+    assert abs((due - revision.remind_at).total_seconds() - 120 * 60) < 1
+
+
+def test_student_task_list_shows_kai_shi(two_classes, frozen_now, student_user, client):
+    """B-6：学生待办里集合通知显示“开始”。"""
+    from django.urls import reverse
+
+    draft = _start(two_classes, frozen_now)
+    draft = handle_text(draft, "后天下午3点到教1-222集合开班会", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    confirm(draft, two_classes.user_a, now=frozen_now)
+
+    client.force_login(student_user)
+    body = client.get(reverse("my-tasks")).content.decode()
+    assert "开始 " in body, "集合通知的待办卡片应显示“开始 …”"
+    assert "开班会" in body
+
+
+_C2_CASES = [
+    ("前台领取材料明天9点", datetime(2026, 11, 25, 9, 0), "前台领取材料"),
+    ("周五之前交报告", datetime(2026, 11, 27, 18, 0), "交报告"),
+    ("下周一前交表", datetime(2026, 11, 30, 18, 0), "交表"),
+    ("明天交表", datetime(2026, 11, 25, 18, 0), "交表"),
+    ("11月30日前交", datetime(2026, 11, 30, 18, 0), "交"),
+    ("晚上8点前交作业", datetime(2026, 11, 24, 20, 0), "交作业"),
+    ("今晚11点前收集身份证复印件", datetime(2026, 11, 24, 23, 0), "收集身份证复印件"),
+]
+
+
+@pytest.mark.parametrize("text,due,title", _C2_CASES)
+def test_parse_and_title_table(text, due, title):
+    parsed = _parse_when(text, _NOW_TUE, _TZ)
+    assert parsed is not None, f"{text} 应被解析为时间"
+    local = parsed.astimezone(ZoneInfo(_TZ))
+    assert (local.year, local.month, local.day, local.hour, local.minute) == (
+        due.year, due.month, due.day, due.hour, due.minute
+    ), f"{text} 解析为 {local}，应为 {due}"
+    assert _extract_title(text) == title, f"{text} 事项应为「{title}」"
+
+
+def test_date_only_flag_and_card_note(two_classes, frozen_now):
+    """C-3：只写日期时按 18:00，卡片注明（未写具体时间，按 18:00）。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "周五之前交报告", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING, "事项与时间都有，应直接进入确认"
+    assert draft.slots.get("date_only") is True
+    card = confirmation_card(draft, frozen_now)
+    assert "截止：11月27日 18:00（未写具体时间，按 18:00）" in card
+    assert "事项：交报告" in card
+
+
+def test_full_time_overrides_date_only_note(two_classes, frozen_now):
+    """补写具体时间后，卡片不再显示按 18:00 的标注。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "周五之前交报告", frozen_now)
+    draft = edit_field(draft, "due_at", frozen_now)
+    draft = handle_text(draft, "11月27日 20:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = confirmation_card(draft, frozen_now)
+    assert "按 18:00" not in card
+    assert "截止：11月27日 20:00" in card

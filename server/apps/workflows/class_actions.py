@@ -3,17 +3,29 @@
 from django.db import transaction
 
 from apps.notices import services as notice_services
+from apps.notices.models import Notice
 from apps.notices.services import close_notice, manual_mark
 from apps.workflows.direct_messages import notify_students
 
 __all__ = ["cancel_notice", "close_notice", "mark_assignment"]
 
 
-def cancel_notice(notice, actor: str, actor_user) -> None:
-    """取消通知并给未完成的学生发取消私聊，二者同一事务原子生效。"""
+def cancel_notice(notice, actor: str, actor_user) -> bool:
+    """取消通知并给未完成的学生发取消私聊，二者同一事务原子生效。
+
+    事务里用 select_for_update 重新读取通知：状态已不是 active
+    （已取消或已归档）时直接返回 False，不写审计、不发私聊，
+    调用方据此返回 409。
+    """
     with transaction.atomic():
-        notice_services.cancel_notice(notice, actor)
-        notify_students(notice=notice, kind="cancel")
+        locked = Notice.objects.select_for_update().get(pk=notice.pk)
+        if locked.status != Notice.STATUS_ACTIVE:
+            notice.status = locked.status
+            return False
+        notice_services.cancel_notice(locked, actor)
+        notify_students(notice=locked, kind="cancel")
+        notice.status = Notice.STATUS_CANCELLED
+        return True
 
 
 def mark_assignment(notice, assignment_id, mark, actor):

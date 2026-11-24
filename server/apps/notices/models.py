@@ -19,6 +19,7 @@ class Notice(models.Model):
     classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)
     short_code = models.CharField(max_length=32, unique=True)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    template = models.CharField(max_length=16, default="other")
     current_revision = models.IntegerField(default=0)
     created_by = models.CharField(max_length=128, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -39,6 +40,7 @@ class NoticeRevision(models.Model):
     revision_reason = models.CharField(max_length=255, blank=True)
     group_plan = models.ForeignKey("roster.GroupPlan", null=True, blank=True, on_delete=models.PROTECT)
     audience_snapshot = models.JSONField(default=list)
+    details = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

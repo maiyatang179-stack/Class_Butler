@@ -7,7 +7,7 @@ if(location.hash) requestAnimationFrame(()=>document.getElementById(location.has
 else latest();
 jump.addEventListener('click',latest);
 historyPane.addEventListener('scroll',()=>{if(historyPane.scrollHeight-historyPane.scrollTop-historyPane.clientHeight<30) jump.hidden=true});
-document.getElementById('mention')?.addEventListener('click',()=>{if(!composer.value.startsWith('@班务助手'))composer.value='@班务助手 '+composer.value;composer.focus()});
+
 composer.addEventListener('keydown',e=>{if(e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229 && matchMedia('(pointer:fine)').matches){e.preventDefault();if(composer.value.trim())composer.form.requestSubmit()}});
 {% if page.number == 1 and not request.GET.at %}
 async function refresh(){

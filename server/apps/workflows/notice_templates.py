@@ -93,7 +93,6 @@ TEMPLATES: dict[str, TemplateSpec] = {
 
 AUDIENCE_DEFAULT = ("class", "")
 
-DUE_AT_CHOICE_LABELS = ("今天 18:00", "明天 18:00", "本周五 18:00")
 
 TIME_LABELS = {"gathering": "开始", "exam": "考试"}
 
@@ -182,16 +181,51 @@ def with_defaults(template: str, slots: dict) -> tuple[dict, list[FieldSpec]]:
 
 
 
+WEEKDAY_CN = "一二三四五六日"
+
+
 def due_at_choices(now: datetime, tz_name: str) -> list[tuple[str, datetime]]:
-    """due_at 追问的快捷选项，按当前时间和班级时区换算为 UTC 时间。"""
+    """due_at 追问的快捷选项，按当前时间和班级时区换算为 UTC 时间。
+
+    D-14：只给未来的选项，且始终保持 3 个——“今天 18:00”已过时换成
+    “后天 18:00”；“本周五 18:00”已经过去或与其他选项同一天时，顺延为
+    下一个可用日期。
+    """
     tz = ZoneInfo(tz_name)
     local = now.astimezone(tz)
-    today_at_18 = local.replace(hour=18, minute=0, second=0, microsecond=0)
-    offsets = (0, 1, (4 - local.weekday()) % 7)
-    return [
-        (label, (today_at_18 + timedelta(days=offset)).astimezone(UTC))
-        for label, offset in zip(DUE_AT_CHOICE_LABELS, offsets, strict=True)
-    ]
+    today = local.date()
+
+    def at_18(day) -> datetime:
+        return datetime(day.year, day.month, day.day, 18, 0, tzinfo=tz).astimezone(UTC)
+
+    # 槽 1：今天 18:00；已过换后天 18:00
+    day1 = today if at_18(today) > now else today + timedelta(days=2)
+    # 槽 2：明天 18:00
+    day2 = today + timedelta(days=1)
+    # 槽 3：本周五 18:00；已过或与槽 1/2 同一天时，从明天起顺延
+    friday = today + timedelta(days=(4 - today.weekday()) % 7)
+    special_friday = False
+    if at_18(friday) > now and friday not in (day1, day2):
+        day3 = friday
+        special_friday = True
+    else:
+        day3 = today + timedelta(days=1)
+        while day3 in (day1, day2) or at_18(day3) <= now:
+            day3 += timedelta(days=1)
+
+    def label_for(day) -> str:
+        if day == today:
+            return "今天 18:00"
+        if day == today + timedelta(days=1):
+            return "明天 18:00"
+        if day == today + timedelta(days=2):
+            return "后天 18:00"
+        if day == friday and special_friday:
+            return "本周五 18:00"
+        return f"周{WEEKDAY_CN[day.weekday()]} 18:00"
+
+    days = sorted({day1, day2, day3})
+    return [(label_for(day), at_18(day)) for day in days]
 
 
 def guess_template(text: str) -> str:

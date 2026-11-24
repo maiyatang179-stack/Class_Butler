@@ -82,12 +82,43 @@ def test_due_at_choices_convert_to_utc_by_class_timezone():
     assert choices[2][1] == datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
 
 
-def test_due_at_choices_on_friday():
+def test_due_at_choices_on_friday_after_18():
+    """D-14：周五 19 点（北京）时“今天 18:00”已过，换成后天；始终 3 个未来选项。"""
     now = datetime(2026, 11, 27, 11, 0, tzinfo=UTC)  # 周五 19:00 北京时间
     choices = due_at_choices(now, "Asia/Shanghai")
-    assert choices[0][1] == datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
-    assert choices[1][1] == datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
-    assert choices[2][1] == datetime(2026, 11, 27, 10, 0, tzinfo=UTC)  # 周五当天，今天即本周五
+    labels = [label for label, _ in choices]
+    assert len(choices) == 3, "快捷选项始终保持 3 个"
+    assert "今天 18:00" not in labels, "已过的今天 18:00 不得出现"
+    for label, value in choices:
+        assert value > now, f"{label} 必须是未来时间"
+    assert choices[0][1] == datetime(2026, 11, 28, 10, 0, tzinfo=UTC)  # 明天
+
+
+def test_due_at_choices_at_20_oclock_no_today():
+    """D-14：20:00 时快捷选项里没有“今天 18:00”。"""
+    tz = ZoneInfo("Asia/Shanghai")
+    now = datetime(2026, 11, 24, 20, 0, tzinfo=tz)  # 周二 20:00 北京时间
+    choices = due_at_choices(now, "Asia/Shanghai")
+    labels = [label for label, _ in choices]
+    assert "今天 18:00" not in labels
+    assert len(choices) == 3
+    for label, value in choices:
+        assert value > now, f"{label} 必须是未来时间"
+    assert labels == ["明天 18:00", "后天 18:00", "本周五 18:00"]
+
+
+def test_due_at_choices_friday_same_as_tomorrow_extends():
+    """D-14：本周五与明天同一天时顺延为别的日期。"""
+    tz = ZoneInfo("Asia/Shanghai")
+    now = datetime(2026, 11, 26, 9, 0, tzinfo=tz)  # 周四 17:00 前，周五=明天+1
+    choices = due_at_choices(now, "Asia/Shanghai")
+    labels = [label for label, _ in choices]
+    assert len(choices) == 3
+    assert labels[0] == "今天 18:00"
+    days = [value for _, value in choices]
+    assert len(set(days)) == 3, "三个选项不得重复"
+    for value in days:
+        assert value > now
 
 
 def test_guess_template_keywords():

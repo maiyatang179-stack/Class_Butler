@@ -587,3 +587,17 @@ def test_full_time_overrides_date_only_note(two_classes, frozen_now):
     card = confirmation_card(draft, frozen_now)
     assert "按 18:00" not in card
     assert "截止：11月27日 20:00" in card
+
+
+_D13_CASES = [
+    ("交社会实践登记表，12月10日 18:00截止", "交社会实践登记表"),
+    ("作业周五18点截止", "作业"),
+    ("明天截止交报名表", "交报名表"),
+    ("报名截止到周五", "报名"),
+]
+
+
+@pytest.mark.parametrize("text,title", _D13_CASES)
+def test_extract_title_strips_jiezhi(text, title):
+    """D-13：紧挨时间的“截止/截止前/截止到”跟随时间一起去掉。"""
+    assert _extract_title(text) == title, f"{text} 事项应为「{title}」"

@@ -311,7 +311,7 @@ def test_past_time_shows_quick_choices_and_restart(two_classes, client, monkeypa
     body = client.get(assistant).content.decode()
     assert "这个时间已经过去了" in body
     assert "明天 18:00" in body, "过去时间重新追问应显示快捷选项按钮"
-    assert "今天 18:00" in body
+    assert "今天 18:00" not in body, "D-14：已过的今天 18:00 不再出现在快捷选项"
     assert "重新开始" in body, "追问过程中应有“重新开始”按钮"
     assert "放弃</button>" not in body, "确认卡片上的“放弃”按钮应删除"
 

@@ -47,7 +47,9 @@ _REMIND_RE = re.compile(r"^(?:提前)?(\d{1,3})(小时|分钟|天)$")
 
 _MERIDIEM = r"(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)"
 _MINUTE = r"(半|一刻|三刻|\d{1,2})?分?"
-_BEFORE = r"\s*(?:之前|以前|前)?"
+# D-13：紧挨时间的“截止 / 截止前 / 截止到 / 前截止”跟随时间一起去掉
+_BEFORE = r"\s*(?:截止前|截止到|截止|之前|以前|前)?\s*(?:截止)?"
+_LEADING = r"(?:截止到|截止)?"
 
 _ABS_RE = re.compile(
     r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
@@ -60,9 +62,9 @@ _WEEK_RE = re.compile(
 )
 _TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
 _TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + r"\s*" + _BEFORE)
-_ABS_DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _BEFORE)
-_REL_DATE_RE = re.compile(r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
-_WEEK_DATE_RE = re.compile(r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
+_ABS_DATE_RE = re.compile(_LEADING + r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _BEFORE)
+_REL_DATE_RE = re.compile(_LEADING + r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
+_WEEK_DATE_RE = re.compile(_LEADING + r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
 DATE_ONLY_PATTERNS = (_ABS_DATE_RE, _REL_DATE_RE, _WEEK_DATE_RE)
 DEFAULT_DATE_HOUR = 18
 _LOCATION_RE = re.compile(

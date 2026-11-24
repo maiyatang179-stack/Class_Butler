@@ -171,7 +171,7 @@ def test_roster_import_requires_plan_for_group(two_classes, client):
 
 
 def test_roster_import_unknown_team_and_commit(two_classes, client, django_user_model):
-    """组名不存在逐行报错；正常导入后 TeamMember 落位、组列清空移出组。"""
+    """组名不存在逐行报错；正常导入后 TeamMember 落位、组列为空保持原分组。"""
     from django.core.files.uploadedfile import SimpleUploadedFile
 
     from apps.roster.csv_import import commit_roster, parse_roster_csv
@@ -190,9 +190,12 @@ def test_roster_import_unknown_team_and_commit(two_classes, client, django_user_
     membership = Membership.objects.get(classroom=room, student__student_no="S202")
     assert TeamMember.objects.get(plan=plan, membership=membership).team.name == "第一组"
 
+    # E-6：组列为空重新导入（如老师只补导新同学），仍在原来的组里
     preview = parse_roster_csv("student_no,name,group\nS202,导入丙,\n")
     commit_roster(room, preview["rows"])
-    assert not TeamMember.objects.filter(plan=plan, membership=membership).exists(), "组列清空应移出组"
+    assert TeamMember.objects.get(plan=plan, membership=membership).team.name == "第一组", (
+        "组列为空应保持原来的分组不变"
+    )
 
 
 def test_my_classes_and_roster_show_team(two_classes, client, django_user_model):

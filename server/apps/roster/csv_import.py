@@ -53,7 +53,8 @@ def parse_roster_csv(content: str, known_teams: list[str] | None = None) -> dict
 def commit_roster(classroom, rows: list[dict]):
     """commit 阶段：确认提交。学号全局唯一，跨班复用同一 Student 实体。
 
-    有当前长期小组方案时组列写入 TeamMember（组列清空的行移出组）；
+    有当前长期小组方案时组列写入 TeamMember（E-6：组列为空的行保持
+    原来的分组不变，只有填了组名才修改，避免补导新同学时清空整班分组）；
     无方案时忽略组列（预览阶段已拦截"无方案却填组"）。
     """
     from django.db import transaction
@@ -85,6 +86,4 @@ def commit_roster(classroom, rows: list[dict]):
                 TeamMember.objects.update_or_create(
                     plan=plan, membership=membership, defaults={"team": team}
                 )
-            else:
-                TeamMember.objects.filter(plan=plan, membership=membership).delete()
     return len(rows)

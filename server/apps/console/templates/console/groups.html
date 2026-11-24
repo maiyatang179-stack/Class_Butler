@@ -19,6 +19,6 @@
 <p><label>方案名称 <input name="title" required maxlength="100"></label></p>
 <p><label>分组方式 <select name="mode"><option value="self">学生自选</option><option value="fixed">老师指定</option></select></label></p>
 <p><label>小组名称，每行一个<br><textarea name="names" rows="5" required placeholder="第一组&#10;第二组"></textarea></label></p>
-<button name="action" value="create">新建方案</button></form>{% else %}<p>老师或学委尚未发起长期小组。</p>{% endif %}</div>{% endif %}
+<button name="action" value="create">新建方案</button></form>{% else %}<p>老师还没有建立长期小组。</p>{% endif %}</div>{% endif %}
 {% if history %}<h2>已结束的方案</h2>{% for h in history %}<div class="card"><h3>{{ h.plan.title }}</h3><details><summary>查看当时的成员名单</summary>{% for team_name, student_name in h.rows %}<p>{{ team_name }} · {{ student_name }}</p>{% endfor %}</details><p>{{ h.teams|join:"、" }} · {{ h.plan.closed_at|date:"m月d日 H:i" }}结束</p></div>{% endfor %}{% endif %}
 {% endblock %}

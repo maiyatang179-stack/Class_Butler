@@ -63,8 +63,10 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
             if not memberships.exists():
                 raise PublishError("INVALID_AUDIENCE", "本班未找到该小组")
         memberships = list(memberships)
+        # E-4：只要有 active 方案，就把每个人在方案里的组名写进快照与任务，
+        # 不论发给全班还是某个小组
         team_names = {}
-        if item.audience_type == "group" and team_plan is not None:
+        if team_plan is not None:
             team_names = {
                 row.membership_id: row.team.name
                 for row in TeamMember.objects.filter(

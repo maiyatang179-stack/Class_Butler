@@ -98,3 +98,29 @@ def test_teams_lifecycle_and_publish_snapshot(two_classes, django_user_model, fr
     assert TeamMember.objects.get(plan=new_plan, membership=member).team.name == "新组"
     change_teams(owner, room.pk, {"action": "assign", "plan_id": new_plan.pk, f"student_{member.student_id}": ""})
     assert not TeamMember.objects.filter(plan=new_plan, membership=member).exists()
+
+def test_classwide_publish_records_team_names_in_snapshot(two_classes, frozen_now):
+    """E-4：发全班时只要有 active 方案，快照与任务也记录每个人当时的组名。"""
+    room = two_classes.class_a
+    owner = two_classes.user_a
+    memberships = list(
+        Membership.objects.filter(classroom=room, active=True).select_related("student")
+    )
+    plan = TeamPlan.objects.create(classroom=room, title="实训课", mode="fixed", active=True)
+    team_a = Team.objects.create(plan=plan, name="甲组", sort=0)
+    team_b = Team.objects.create(plan=plan, name="乙组", sort=1)
+    TeamMember.objects.create(plan=plan, team=team_a, membership=memberships[0])
+    TeamMember.objects.create(plan=plan, team=team_b, membership=memberships[1])
+
+    item = PublishItem("全班通知", "class", "", timezone.now() + timedelta(days=1), 60, "全班通知")
+    notice = publish_notice(classroom=room, author=owner, item=item)
+    revision = notice.noticerevision_set.get(revision=1)
+    assert revision.team_plan_id is None, "发全班时 team_plan 仍为空"
+    snapshot = {row["student_no"]: row["group_key"] for row in revision.audience_snapshot}
+    assert snapshot[memberships[0].student.student_no] == "甲组"
+    assert snapshot[memberships[1].student.student_no] == "乙组"
+    assert snapshot[memberships[2].student.student_no] == "", "没分组的学生组名为空"
+    assignments = {a.student_id: a.target_group_at_publish for a in notice.assignment_set.all()}
+    assert assignments[memberships[0].student_id] == "甲组"
+    assert assignments[memberships[1].student_id] == "乙组"
+    assert assignments[memberships[2].student_id] == ""

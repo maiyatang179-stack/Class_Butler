@@ -20,10 +20,11 @@ from apps.workflows.assistant_flow import (
     choose_class,
     choose_template,
     confirm,
-    confirmation_card,
     discard,
     edit_field,
+    ensure_card,
     handle_text,
+    post_reply,
     start_or_resume,
 )
 from apps.workflows.notice_templates import TEMPLATES, field_of, template_buttons
@@ -149,9 +150,7 @@ def _switch_class(request):
 def _reply_flow_error(request, exc):
     draft = AssistantDraft.objects.filter(user=request.user).order_by("-pk").first()
     if draft:
-        AssistantTurn.objects.create(
-            draft=draft, role=AssistantTurn.ROLE_ASSISTANT, text=exc.message
-        )
+        post_reply(draft, exc.message)
 
 
 def _page(request):
@@ -168,17 +167,7 @@ def _page(request):
     published_turn = None
     asking_turn = None
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
-        confirm_turn = draft.turns.filter(
-            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_CARD
-        ).last()
-        if confirm_turn is None:
-            # B-8 兜底：kind 迁移前的旧草稿没有 card 消息，补发一张确认卡片
-            confirm_turn = AssistantTurn.objects.create(
-                draft=draft,
-                role=AssistantTurn.ROLE_ASSISTANT,
-                text=confirmation_card(draft),
-                kind=AssistantTurn.KIND_CARD,
-            )
+        confirm_turn = ensure_card(draft)
         template_fields = {f.key for f in TEMPLATES[draft.template].fields}
         for key in EDITABLE_FIELDS:
             if key in template_fields:

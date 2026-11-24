@@ -594,6 +594,28 @@ def _advance(draft: AssistantDraft, now: datetime) -> None:
     _say(draft, AssistantTurn.ROLE_ASSISTANT, confirmation_card(draft, now), kind=AssistantTurn.KIND_CARD)
 
 
+def ensure_card(draft: AssistantDraft, now: datetime | None = None) -> AssistantTurn | None:
+    """B-8 兜底：草稿待确认但找不到 card 消息时补发一张并返回。
+
+    kind 迁移前的旧草稿所有消息都是 reply，找不到确认卡片；
+    页面加载时调用本函数恢复“确认发布”等按钮（C-4：入口层只调用，不建消息）。
+    """
+    if draft.status != AssistantDraft.STATUS_CONFIRMING:
+        return None
+    card = draft.turns.filter(
+        role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_CARD
+    ).last()
+    if card is not None:
+        return card
+    return _say(draft, AssistantTurn.ROLE_ASSISTANT,
+                confirmation_card(draft, now), kind=AssistantTurn.KIND_CARD)
+
+
+def post_reply(draft: AssistantDraft, text: str) -> None:
+    """入口层转发的一条普通回复（如 FlowError 提示）。"""
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, text)
+
+
 def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str:
     """确认卡片文案：班级、对象、事项、时间、地点、材料、链接与提醒。
 

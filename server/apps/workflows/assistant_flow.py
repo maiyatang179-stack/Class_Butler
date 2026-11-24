@@ -296,6 +296,27 @@ def choose_template(draft: AssistantDraft, key: str, now: datetime | None = None
     return draft
 
 
+STALE_CHOICE_MESSAGE = "这个选项已过期，请看最下面的问题"
+
+
+def answer_choice(draft: AssistantDraft, value: str, now: datetime | None = None) -> AssistantDraft:
+    """处理快捷选项点击：value 必须是当前追问那条消息的选项之一。
+
+    旧消息下的选项或草稿不在追问时一律拒绝，不写入 slots（C-1）。
+    """
+    now = now or timezone.now()
+    value = value.strip()
+    draft = AssistantDraft.objects.get(pk=draft.pk)
+    current_ask = draft.turns.filter(
+        role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK
+    ).last()
+    if not draft.asking or current_ask is None or value not in (current_ask.choices or []):
+        _say(draft, AssistantTurn.ROLE_USER, value)
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, STALE_CHOICE_MESSAGE)
+        return draft
+    return handle_text(draft, value, now)
+
+
 def _keep_extracted(draft: AssistantDraft, slots: dict, title_candidate: str, location: str) -> None:
     """过去时间分支返回前，先把已提取到的事项、地点写进 slots（B-3）。"""
     if title_candidate and not slots.get("title"):

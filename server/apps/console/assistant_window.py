@@ -16,6 +16,7 @@ from apps.roster.models import Classroom
 from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.workflows.assistant_flow import (
     FlowError,
+    answer_choice,
     choose_class,
     choose_template,
     confirm,
@@ -99,7 +100,7 @@ def _dispatch(request, action):
     elif action == "text":
         handle_text(start_or_resume(user), request.POST.get("text", "").strip())
     elif action == "choice":
-        handle_text(start_or_resume(user), request.POST.get("value", ""))
+        answer_choice(start_or_resume(user), request.POST.get("value", ""))
     elif action == "confirm":
         draft = AssistantDraft.objects.filter(user=user).order_by("-pk").first()
         if draft is None:
@@ -165,6 +166,7 @@ def _page(request):
     editable = []
     confirm_turn = None
     published_turn = None
+    asking_turn = None
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
         confirm_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_CARD
@@ -181,6 +183,10 @@ def _page(request):
         for key in EDITABLE_FIELDS:
             if key in template_fields:
                 editable.append((key, field_of(draft.template, key).label))
+    if draft.asking:
+        asking_turn = draft.turns.filter(
+            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK
+        ).last()
     if draft.status == AssistantDraft.STATUS_PUBLISHED:
         published_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_PUBLISHED
@@ -196,6 +202,7 @@ def _page(request):
             "classroom": draft.classroom,
             "editable": editable,
             "confirm_turn": confirm_turn,
+            "asking_turn": asking_turn,
             "published_turn": published_turn,
             "request_id": uuid.uuid4(),
         },

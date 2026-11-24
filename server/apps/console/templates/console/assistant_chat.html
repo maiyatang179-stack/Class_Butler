@@ -23,7 +23,7 @@
 <div class="message-stack">
 <span class="sender">{% if turn.role == 'user' %}{{ user.get_full_name|default:user.username }}{% else %}班务助手{% endif %}</span>
 <div class="bubble">{{ turn.text }}</div>
-{% if turn.role == 'assistant' and turn.choices and turn.kind == 'ask' %}
+{% if turn.role == 'assistant' and turn.choices and turn == asking_turn %}
 <div class="choice-row" aria-label="快捷选项">
 {% for choice in turn.choices %}
 <form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}

@@ -375,3 +375,58 @@ def test_confirming_draft_without_card_regenerates_card(two_classes, client, mon
     assert resp.status_code == 302
     draft.refresh_from_db()
     assert draft.status == AssistantDraft.STATUS_PUBLISHED
+
+
+def test_old_quick_choices_not_clickable_after_answer(two_classes, client):
+    """C-1：进入地点追问后，页面上不再有时间快捷按钮。"""
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "template", "key": "gathering",
+        "request_id": "a0000000-0000-0000-0000-000000000001",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "运动会动员",
+        "request_id": "a0000000-0000-0000-0000-000000000002",
+    })
+    client.post(assistant, {
+        "action": "choice", "value": "明天 18:00",
+        "request_id": "a0000000-0000-0000-0000-000000000003",
+    })
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.asking == "location", "应正在追问地点"
+    body = client.get(assistant).content.decode()
+    assert 'value="今天 18:00"' not in body, "旧追问下的时间快捷按钮不应再显示"
+    assert 'value="明天 18:00"' not in body, "已选过的选项按钮不应再显示"
+    assert 'value="本周五 18:00"' not in body
+
+
+def test_forged_stale_choice_rejected(two_classes, client):
+    """C-1：伪造提交旧选项，不写入 slots，回复已过期。"""
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "template", "key": "gathering",
+        "request_id": "a0000001-0000-0000-0000-000000000001",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "运动会动员",
+        "request_id": "a0000001-0000-0000-0000-000000000002",
+    })
+    client.post(assistant, {
+        "action": "choice", "value": "明天 18:00",
+        "request_id": "a0000001-0000-0000-0000-000000000003",
+    })
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.asking == "location"
+
+    resp = client.post(assistant, {
+        "action": "choice", "value": "今天 18:00",
+        "request_id": "a0000001-0000-0000-0000-000000000004",
+    })
+    assert resp.status_code == 302
+    draft.refresh_from_db()
+    assert not draft.slots.get("location"), "过期选项不得写进地点"
+    assert draft.asking == "location"
+    body = client.get(assistant).content.decode()
+    assert "这个选项已过期" in body

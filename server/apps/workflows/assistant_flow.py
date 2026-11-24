@@ -709,6 +709,19 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
         _say(draft, AssistantTurn.ROLE_ASSISTANT, CONFIRMING_GUIDE_MESSAGE)
         return draft
 
+    if is_new_input and ai_items and len(ai_items) >= 2:
+        # D-17：新的一句通知且 AI 返回 2 项以上时完全以 AI 为准：
+        # 跳过规则提取的事项、时间、地点（也跳过“时间已经过去”的
+        # 提前返回），只用 AI 的结果；哪一项缺字段就追问哪一项。
+        slots = dict(draft.slots)
+        _merge_ai_fields(draft, slots, ai_items, now, True)
+        draft.slots = slots
+        draft.asking = ""
+        draft.status = AssistantDraft.STATUS_COLLECTING
+        draft.save(update_fields=["slots", "asking", "status", "queue", "updated_at"])
+        _advance(draft, now)
+        return draft
+
     tz = draft.classroom.timezone
     parsed_when, date_only = parse_when_detail(text, now, tz)
     location = extract_location(text)

@@ -41,7 +41,8 @@ def _schema_item(title, due, evidence, remind=None, submit_method=None, location
 
     return SchemaItem(
         title=title, audience_type="class", audience_label="",
-        due_at=datetime.fromisoformat(due), remind_before_minutes=remind,
+        due_at=datetime.fromisoformat(due) if due else None,
+        remind_before_minutes=remind,
         submission_method=submit_method, location=location, evidence=evidence,
     )
 
@@ -201,3 +202,65 @@ def test_queue_items_use_own_template_and_ai_time(two_classes, frozen_now, stude
     dm_text = r2.notice.direct_messages.filter(kind="new").first().text
     assert "开始" in dm_text, "私聊写“开始”"
     assert "地点：教1-222" in dm_text
+
+def test_multi_items_skip_rules_and_past_time(two_classes, student_user, monkeypatch):
+    """D-17：多项时跳过规则提取与“时间已过去”的提前返回，完全以 AI 为准。
+
+    北京 10:00 输入“今天早上8点交作业，明天下午3点到教1-222开班会”：
+    规则会解析到已过去的 8 点而提前追问、丢掉整个多事项结果；修复后
+    直接建 2 项队列，第 1 项因时间已过追问时间。
+    """
+    morning = datetime(2026, 11, 24, 2, 0, tzinfo=UTC)  # 北京 10:00
+    items = [
+        _schema_item("交作业", "2026-11-24T08:00:00+08:00", "交作业"),
+        _schema_item("开班会", "2026-11-25T15:00:00+08:00", "开班会", location="教1-222"),
+    ]
+    _install_fake(monkeypatch, items)
+    text = "今天早上8点交作业，明天下午3点到教1-222开班会"
+    draft = start_or_resume(two_classes.user_a)
+    draft = handle_text(draft, text, morning, ai_items=prefetch_ai(two_classes.user_a, text, morning))
+
+    texts = [t.text for t in draft.turns.filter(role="assistant")]
+    assert "这个时间已经过去了，请重新输入" not in texts, "多项时不得因规则解析到过去时间而提前返回"
+    assert draft.template == "homework", "第 1 项按 AI 标题用交作业模板"
+    assert draft.asking == "due_at", "第 1 项时间已过被置空后正常追问时间"
+    assert draft.slots["queue_total"] == 2
+    assert len(draft.queue) == 1
+    assert "教1-222" not in draft.slots.get("location", ""), "规则提取的地点（属第 2 项）不得混入第 1 项"
+
+    draft = handle_text(draft, "明天18点", morning)
+    assert draft.status == "confirming"
+    assert confirm(draft, two_classes.user_a, now=morning) is not None
+
+    draft2 = answer_choice(draft, "继续下一项", morning)
+    assert draft2.template == "gathering", "第 2 项开班会用集合模板"
+    assert draft2.slots["location"] == "教1-222"
+    due = datetime.fromisoformat(draft2.slots["due_at"])
+    local = due.astimezone(ZoneInfo("Asia/Shanghai"))
+    assert (local.month, local.day, local.hour, local.minute) == (11, 25, 15, 0), \
+        "第 2 项时间是明天 15:00"
+
+
+def test_multi_items_first_lacking_due_asks_not_rule_time(two_classes, frozen_now, student_user, monkeypatch):
+    """D-17：AI 第 1 项缺字段时，不得保留规则从整句提取的、属第 2 项的时间或地点。
+
+    协议要求每项必有 due_at，“第 1 项没有时间”表现为时间已过被弃用；
+    规则本可从整句解析出“明天下午3点”与“教1-222”（均属第 2 项），
+    不得补给第 1 项。
+    """
+    items = [
+        _schema_item("开班会", "2026-11-24T08:00:00+08:00", "开班会"),  # 已过（北京 8 点）
+        _schema_item("交社会实践登记表", "2026-11-25T15:00:00+08:00",
+                     "交社会实践登记表", location="教1-222"),
+    ]
+    _install_fake(monkeypatch, items)
+    text = "明天下午3点到教1-222开班会，交社会实践登记表"
+    draft = start_or_resume(two_classes.user_a)
+    draft = handle_text(draft, text, frozen_now, ai_items=prefetch_ai(two_classes.user_a, text, frozen_now))
+
+    assert draft.template == "gathering", "第 1 项按 AI 标题用集合模板"
+    assert not draft.slots.get("due_at"), "第 1 项时间已过被弃用，不得采用整句规则时间"
+    assert draft.asking == "due_at", "应追问第 1 项的时间"
+    assert not draft.slots.get("location"), "规则提取的地点（属第 2 项）不得混入第 1 项"
+    assert draft.slots["queue_total"] == 2
+    assert len(draft.queue) == 1

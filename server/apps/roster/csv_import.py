@@ -53,13 +53,16 @@ def parse_roster_csv(content: str, known_teams: list[str] | None = None) -> dict
 def commit_roster(classroom, rows: list[dict]):
     """commit 阶段：确认提交。学号全局唯一，跨班复用同一 Student 实体。
 
-    组列的写入（TeamMember）由调用方按当前长期小组方案处理（6A 提交二）。
+    有当前长期小组方案时组列写入 TeamMember（组列清空的行移出组）；
+    无方案时忽略组列（预览阶段已拦截"无方案却填组"）。
     """
     from django.db import transaction
 
-    from apps.roster.models import Membership, Student
+    from apps.roster.models import Membership, Student, Team, TeamMember
+    from apps.roster.selectors import active_class_plan
 
     with transaction.atomic():
+        plan = active_class_plan(classroom)
         for row in rows:
             student, _ = Student.objects.get_or_create(
                 student_no=row["student_no"], defaults={"name": row["name"]}
@@ -67,9 +70,21 @@ def commit_roster(classroom, rows: list[dict]):
             if student.name != row["name"]:
                 student.name = row["name"]
                 student.save(update_fields=["name"])
-            Membership.objects.update_or_create(
+            membership, _ = Membership.objects.update_or_create(
                 classroom=classroom,
                 student=student,
                 defaults={"active": True},
             )
+            if plan is None:
+                continue
+            group = row.get("group", "")
+            if group:
+                team = Team.objects.filter(plan=plan, name=group).first()
+                if team is None:
+                    raise RosterFormatError(f"未知小组「{group}」，请重新预览后提交")
+                TeamMember.objects.update_or_create(
+                    plan=plan, membership=membership, defaults={"team": team}
+                )
+            else:
+                TeamMember.objects.filter(plan=plan, membership=membership).delete()
     return len(rows)

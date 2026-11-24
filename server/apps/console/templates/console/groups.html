@@ -14,7 +14,7 @@
 <select name="student_{{ m.student_id }}"><option value="">暂不分组</option>{% for t in teams %}<option value="{{ t.name }}" {% if t.name == m.current_team_name %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label></p>{% endfor %}
 <button name="action" value="assign">保存成员分配</button></form></div>
 <div class="card"><form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
-<p>结束后可发起新的方案，已发布通知继续按发布时的名单跟进。</p><button name="action" value="close">结束这个方案</button></form></div>{% endif %}
+<p>结束后可发起新的方案，已发布通知继续按发布时的名单跟进。</p><button name="action" value="close" onclick="return confirm('确定结束这个方案吗？')">结束这个方案</button></form></div>{% endif %}
 {% else %}<div class="card">{% if manager %}<h2>新建长期小组</h2><form method="post">{% csrf_token %}
 <p><label>方案名称 <input name="title" required maxlength="100"></label></p>
 <p><label>分组方式 <select name="mode"><option value="self">学生自选</option><option value="fixed">老师指定</option></select></label></p>

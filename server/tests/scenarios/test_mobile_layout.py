@@ -326,3 +326,24 @@ def test_desktop_assistant_select_class_before_start(live_server, two_classes):
         status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
     ).order_by("-pk").first()
     assert draft is not None and draft.classroom == two_classes.class_a, "选第一个班后草稿应写入班级"
+
+@_browser
+def test_mobile_groups_page_no_horizontal_scroll(live_server, student_for_layout, two_classes):
+    """6A REQ-B-07：390x844 下长期小组页面没有横向滚动。"""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        page = ctx.new_page()
+        _login(page, live_server.url)
+        page.goto(
+            live_server.url + f"/classes/{two_classes.class_a.pk}/groups/",
+            wait_until="domcontentloaded",
+        )
+        page.wait_for_timeout(500)
+        overflow = page.evaluate(
+            "() => document.documentElement.scrollWidth - window.innerWidth")
+        assert overflow == 0, f"分组页不应有横向滚动，超出 {overflow}px"
+        ctx.close()
+        browser.close()

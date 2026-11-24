@@ -97,6 +97,8 @@ def roster_import(request, class_id):
                 result = parse_roster_csv(content, known_teams=teams)
                 preview = result["rows"]
                 errors = result["errors"]
+                if plan is None and any(row["group"] for row in preview):
+                    errors.insert(0, {"line": 0, "problem": "请先在长期小组里新建方案"})
                 if form.cleaned_data["confirm"] and not errors:
                     commit_roster(classroom, preview)
                     committed = True

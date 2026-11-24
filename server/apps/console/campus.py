@@ -1,12 +1,9 @@
 """网站班级会话、通知预览与学生收件箱。"""
 import uuid
-from datetime import timedelta
 
-from django import forms
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db import transaction
 from django.db.models import F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponseBadRequest
@@ -18,10 +15,8 @@ from django.views.decorators.http import require_POST
 from apps.chat.models import ChatMessage, DirectMessage
 from apps.roster.models import Classroom, Membership
 from apps.roster.permissions import managed_class_ids, manages_any_class
-from apps.roster.selectors import get_authorized_class
 from apps.workflows.class_dashboard import overdue_notices_for
-from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
-from apps.workflows.web_notices import current_revisions, personal, preview, with_revision
+from apps.workflows.web_notices import current_revisions, personal, with_revision
 
 
 def home(user):
@@ -142,16 +137,13 @@ def chat(request, class_id):
             return HttpResponseBadRequest("请刷新群聊后再发送")
         if not text or len(text) > 4000:
             return HttpResponseBadRequest("消息长度应为 1 至 4000 字")
-        command = text.startswith("@班务助手") and manager
-        message, created = ChatMessage.objects.get_or_create(author=request.user, request_id=key,
-            defaults={"classroom": room, "text": text, "is_request": command, "draft": {"auto": True} if command and request.POST.get("assistant_mode") == "auto" else {}})
+        message, created = ChatMessage.objects.get_or_create(
+            author=request.user, request_id=key, defaults={"classroom": room, "text": text}
+        )
         if message.classroom_id != class_id or message.text != text:
             return HttpResponseBadRequest("请求标识已使用")
-        if message.is_request and manager and not message.notice_id and request.POST.get("assistant_mode") != "auto":
-            if created:
-                message.draft = preview(text.removeprefix("@班务助手").strip(), room, message.created_at)
-                message.save(update_fields=["draft"])
-            return redirect("chat-confirm", class_id=room.pk, pk=message.pk)
+        if created and text.startswith("@班务助手"):
+            request.session["chat_assistant_hint"] = str(room.pk)
         return redirect("class-chat", class_id=room.pk)
     messages = ChatMessage.objects.filter(classroom=room).select_related("author", "notice").order_by("-id")
     anchor = request.GET.get("at", "")
@@ -166,56 +158,12 @@ def chat(request, class_id):
     for message in feed:
         message.revision = revisions.get(message.notice_id)
         message.task = assigned.get(message.notice_id)
-    context = {"classroom": room, "feed": feed, "manager": manager, "page": page, "request_id": uuid.uuid4()}
+    context = {
+        "classroom": room, "feed": feed, "manager": manager, "page": page,
+        "request_id": uuid.uuid4(),
+        "assistant_hint": request.session.pop("chat_assistant_hint", None) == str(room.pk),
+    }
     template = "console/feed.html" if request.GET.get("fragment") == "1" else "console/chat.html"
     if template == "console/chat.html":
         context["classes"] = conversations(request.user)
     return render(request, template, context)
-
-
-class PublicationForm(forms.Form):
-    title = forms.CharField(label="事项", max_length=255)
-    audience_type = forms.ChoiceField(label="接收范围", choices=[("class", "全班"), ("group", "小组")])
-    audience_label = forms.CharField(label="小组名称", max_length=64, required=False)
-    due_at = forms.DateTimeField(label="截止时间", widget=forms.DateTimeInput(attrs={"type": "datetime-local"}))
-    remind_before_minutes = forms.IntegerField(label="提前提醒（分钟）", min_value=0, max_value=1440, required=False)
-
-    def clean(self):
-        data = super().clean()
-        due = data.get("due_at")
-        if due and due <= timezone.now():
-            self.add_error("due_at", "截止时间须晚于当前时间")
-        if due and due - timedelta(minutes=data.get("remind_before_minutes") or 0) < timezone.now():
-            self.add_error("remind_before_minutes", "提醒时间须晚于当前时间")
-        return data
-
-
-@login_required
-def confirm(request, class_id, pk):
-    room = get_authorized_class(request.user, class_id)
-    messages = ChatMessage.objects.filter(classroom=room, author=request.user, is_request=True)
-    message = get_object_or_404(messages, pk=pk)
-    if message.notice_id:
-        return redirect("class-chat", class_id=class_id)
-    form = PublicationForm(request.POST if request.method == "POST" else None, initial=message.draft)
-    if request.method == "POST" and form.is_valid():
-        try:
-            with transaction.atomic():
-                message = messages.select_for_update().get(pk=pk)
-                if not message.notice_id:
-                    message.notice = publish_notice(classroom=room, author=request.user,
-                        item=PublishItem(**form.cleaned_data, evidence=message.text))
-                    message.save(update_fields=["notice"])
-            return redirect("class-chat", class_id=class_id)
-        except PublishError as exc:
-            form.add_error(None, exc.message)
-    return render(request, "console/confirm.html", {"classroom": room, "message": message, "form": form})
-
-
-@login_required
-@require_POST
-def retry_request(request, class_id, pk):
-    get_authorized_class(request.user, class_id)
-    message = get_object_or_404(ChatMessage, pk=pk, classroom_id=class_id, author=request.user, is_request=True)
-    ChatMessage.objects.filter(pk=message.pk, notice__isnull=True, processing_until__isnull=True).update(draft={"auto": True})
-    return redirect("class-chat", class_id=class_id)

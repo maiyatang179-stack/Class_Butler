@@ -8,7 +8,7 @@ def workspace(request):
         return {}
     name = request.resolver_match.url_name if request.resolver_match else ""
     section = "tasks" if name in ("my-tasks", "task-receipt") else "classes"
-    if name in ("chat-list", "class-chat", "chat-confirm", "assistant-inbox"):
+    if name in ("chat-list", "class-chat", "assistant-inbox"):
         section = "chat"
     if name == "assistant-chat":
         section = "assistant"

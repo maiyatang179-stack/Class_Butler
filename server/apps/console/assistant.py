@@ -1,54 +1,11 @@
-"""网站助手的后台处理，领取租约、发布和处理状态一并提交。"""
-import logging
-from datetime import timedelta
+"""网站助手的后台处理：发布后的跟进摘要。
 
-from django.db import transaction
-from django.db.models import Q
+第 5A 批起发布入口移至助手对话窗口（assistant_flow），本模块只保留
+对已发布通知的群聊跟进摘要。
+"""
 from django.utils import timezone
 
 from apps.chat.models import ChatMessage
-from apps.console.campus import PublicationForm
-from apps.roster.models import Classroom, GroupPlan
-from apps.roster.permissions import can_publish
-from apps.workflows.publish_notice import PublishItem, publish_notice
-from apps.workflows.web_notices import preview
-
-
-def process_requests():
-    now = timezone.now()
-    pending = ChatMessage.objects.filter(is_request=True, notice__isnull=True, draft__auto=True).filter(
-        Q(processing_until__isnull=True) | Q(processing_until__lte=now))
-    for pk in list(pending.values_list("pk", flat=True)[:5]):
-        lease = timezone.now() + timedelta(minutes=10)
-        if not pending.filter(pk=pk).update(processing_until=lease):
-            continue
-        message = ChatMessage.objects.select_related("author", "classroom").get(pk=pk)
-        try:
-            data = preview(message.text.removeprefix("@班务助手").strip(), message.classroom, message.created_at)
-            form = PublicationForm(data)
-            with transaction.atomic():
-                message = ChatMessage.objects.select_for_update().get(pk=pk, processing_until=lease)
-                if message.notice_id:
-                    continue
-                if not can_publish(message.author, message.classroom):
-                    data = {"question": "当前账号已失去本班发布权限。"}
-                elif form.is_valid():
-                    Classroom.objects.select_for_update().get(pk=message.classroom_id)
-                    current_plan = GroupPlan.objects.filter(classroom_id=message.classroom_id, active=True).values_list("pk", flat=True).first()
-                    if form.cleaned_data["audience_type"] == "group" and current_plan != data.get("group_plan_id"):
-                        raise ValueError("分组在解析期间已变更，请刷新后重试")
-                    message.notice = publish_notice(classroom=message.classroom, author=message.author,
-                        item=PublishItem(**form.cleaned_data, evidence=message.text))
-                    message.assistant_reply = "通知已发布，我会跟进收到与完成情况，并提醒未完成的同学。"
-                else:
-                    data["question"] = data.get("question") or "请补充或核对事项、对象、截止时间和提醒时间。"
-                message.draft = data
-                message.processing_until = None
-                message.save(update_fields=["notice", "draft", "processing_until", "assistant_reply"])
-        except Exception:
-            logging.getLogger(__name__).exception("网站助手请求处理失败 message=%s", pk)
-            ChatMessage.objects.filter(pk=pk, processing_until=lease).update(
-                draft={"question": "通知暂未发布，请核对接收范围和截止时间后重试。"}, processing_until=None)
 
 
 def update_followups():

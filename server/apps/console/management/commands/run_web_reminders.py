@@ -4,7 +4,7 @@ import time
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 
-from apps.console.assistant import process_requests, update_followups
+from apps.console.assistant import update_followups
 from apps.console.reminders import send_pending
 
 
@@ -18,7 +18,6 @@ class Command(BaseCommand):
         while True:
             close_old_connections()
             try:
-                process_requests()
                 update_followups()
                 send_pending()
             except Exception:

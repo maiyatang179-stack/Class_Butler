@@ -21,21 +21,29 @@ def test_web_publish_and_personal_receipt(client, two_classes, django_user_model
     Membership.objects.create(classroom=room, student=student)
     thread = reverse("class-chat", args=[room.pk])
     client.force_login(two_classes.user_a)
+
+    # 群聊里 @班务助手 开头的文字照常作为普通群消息发出，并提示去助手
     msg = {"text": "@班务助手 全班周五18点前交报告。", "request_id": str(uuid.uuid4())}
     response = client.post(thread, msg)
+    assert response.status_code == 302
     assert client.post(thread, msg).url == response.url
-    assert ChatMessage.objects.count() == 1
-    due = timezone.localtime() + timedelta(days=3)
-    fields = {"title": "提交报告", "audience_type": "class", "due_at": due.strftime("%Y-%m-%dT%H:%M")}
-    assert client.post(response.url, fields).status_code == 302
-    assert client.post(response.url, fields).status_code == 302
+    message = ChatMessage.objects.get()
+    assert message.is_request is False, "@ 开头只是普通群消息"
+    body = client.get(thread).content.decode()
+    assert "发布通知请到" in body, "发送后应提示一次去助手发布"
+    assert "「助手」" in body
+
+    # 发布改走助手对话窗口
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {"action": "text", "text": "提交报告，12月1日 18:00截止",
+                            "request_id": str(uuid.uuid4())})
+    client.post(assistant, {"action": "confirm", "request_id": str(uuid.uuid4())})
     assignment = Assignment.objects.get(student=student)
 
     client.force_login(student.web_user)
     assert client.get("/").url == "/tasks/"
     assert "提交报告" in client.get("/tasks/").content.decode()
     assert client.get(reverse("class-chat", args=[two_classes.class_b.pk])).status_code == 404
-    assert client.post(response.url, fields).status_code == 404
     path = reverse("task-receipt", args=[assignment.pk])
     client.post(path, {"action": "done"})
     assignment.refresh_from_db()

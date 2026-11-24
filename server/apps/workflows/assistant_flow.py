@@ -438,10 +438,23 @@ def answer_choice(draft: AssistantDraft, value: str, now: datetime | None = None
     """处理快捷选项点击：value 必须是当前追问那条消息的选项之一。
 
     旧消息下的选项或草稿不在追问时一律拒绝，不写入 slots（C-1）。
+    多事项发布后的“继续下一项/不用了”挂在发布结果消息上（REQ-D-03）。
     """
     now = now or timezone.now()
     value = value.strip()
     draft = AssistantDraft.objects.get(pk=draft.pk)
+    if draft.status == AssistantDraft.STATUS_PUBLISHED and draft.queue:
+        published_turn = draft.turns.filter(
+            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_PUBLISHED
+        ).last()
+        if published_turn is not None and value in (published_turn.choices or []):
+            _say(draft, AssistantTurn.ROLE_USER, value)
+            if value == "继续下一项":
+                return _start_next_queue_item(draft, now)
+            draft.queue = []
+            draft.save(update_fields=["queue", "updated_at"])
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, "好的，剩下的不发了。")
+            return draft
     current_ask = draft.turns.filter(
         role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK
     ).last()
@@ -460,11 +473,19 @@ def _keep_extracted(draft: AssistantDraft, slots: dict, title_candidate: str, lo
         slots["location"] = location
 
 
-def _ai_extract(text: str, draft: AssistantDraft, now: datetime) -> dict | None:
-    """AI 提取一句话通知字段；未配置/出错/校验失败时静默返回 None。
+MAX_QUEUE_ITEMS = 5
+TOO_MANY_ITEMS_MESSAGE = f"一次最多 {MAX_QUEUE_ITEMS} 项，其余请分开发"
+QUEUE_NEXT_CHOICES = ("继续下一项", "不用了")
+
+
+def _ai_extract_items(text: str, draft: AssistantDraft, now: datetime) -> list[dict]:
+    """AI 提取一句话通知的全部事项；未配置/出错/校验失败时静默返回 []。
 
     只在用户输入一句新的通知时由 handle_text 调用（5B REQ-C-01/02），
-    回答追问不调用。返回可合并进 slots 的字段字典。
+    回答追问不调用。每项返回可合并进 slots 的字段字典。
+
+    整体校验失败（如某一项时间已过）时降级为逐项保留：证据子串仍逐项
+    检查，过期时间由合并层判定不采用（REQ-D-06：过期项仍进队列追问）。
     """
     try:
         from apps.interpretation.providers.http_model import get_provider
@@ -473,34 +494,49 @@ def _ai_extract(text: str, draft: AssistantDraft, now: datetime) -> dict | None:
         request = ExtractRequest(
             text=text, sent_at=now, timezone=draft.classroom.timezone, known_groups=[],
         )
-        result = validate_result(request, get_provider().extract(request))
+        raw = get_provider().extract(request)
+        try:
+            result = validate_result(request, raw)
+        except Exception:
+            if raw.intent != "publish" or not raw.items:
+                return []
+            result = raw
     except Exception:
-        return None
+        return []
     if result.intent != "publish" or not result.items:
-        return None
-    item = result.items[0]
-    return {
-        "title": item.title,
-        "due_at": item.due_at,
-        "remind_before": item.remind_before_minutes,
-        "submit_method": item.submission_method,
-        "location": item.location if item.location and item.location in text else None,
-    }
+        return []
+    items = []
+    for item in result.items:
+        if not item.evidence or item.evidence not in text:
+            continue
+        items.append({
+            "title": item.title,
+            "due_at": item.due_at,
+            "remind_before": item.remind_before_minutes,
+            "submit_method": item.submission_method,
+            "location": item.location if item.location and item.location in text else None,
+        })
+    return items
 
 
-def _merge_ai_fields(draft: AssistantDraft, slots: dict, text: str, now: datetime,
-                     is_new_input: bool) -> None:
+def _queue_entry(item: dict) -> dict:
+    """把 AI 提取的一项转成可存进 queue（JSON）的字典。"""
+    entry = dict(item)
+    due = entry.get("due_at")
+    if due is not None and not isinstance(due, str):
+        entry["due_at"] = _iso(due)
+    return {key: value for key, value in entry.items() if value is not None}
+
+
+def _merge_one_ai_item(draft: AssistantDraft, slots: dict, ai_item: dict, now: datetime) -> bool:
     """规则字段优先，AI 只补规则没提取到的（REQ-C-03）；AI 的过去时间不采用。"""
-    if not is_new_input:
-        return
-    ai_item = _ai_extract(text, draft, now)
-    if ai_item is None:
-        return
     used = False
     if not slots.get("title") and ai_item.get("title"):
         slots["title"] = ai_item["title"]
         used = True
     ai_due = ai_item.get("due_at")
+    if isinstance(ai_due, str):
+        ai_due = datetime.fromisoformat(ai_due)
     if not slots.get("due_at") and ai_due is not None and ai_due > now:
         slots["due_at"] = _iso(ai_due)
         used = True
@@ -513,8 +549,73 @@ def _merge_ai_fields(draft: AssistantDraft, slots: dict, text: str, now: datetim
     if not slots.get("location") and _needs(draft, "location") and ai_item.get("location"):
         slots["location"] = ai_item["location"]
         used = True
+    return used
+
+
+def _merge_ai_fields(draft: AssistantDraft, slots: dict, text: str, now: datetime,
+                     is_new_input: bool) -> None:
+    """规则字段优先，AI 只补规则没提取到的（REQ-C-03）。
+
+    AI 返回 2 个以上事项时启用队列（REQ-D-01）：第 1 项合并进 slots，
+    其余存进 draft.queue 逐个处理，最多 5 项。
+    """
+    if not is_new_input:
+        return
+    ai_items = _ai_extract_items(text, draft, now)
+    if not ai_items:
+        return
+    used = _merge_one_ai_item(draft, slots, ai_items[0], now)
+    if len(ai_items) > 1:
+        # 多事项：规则的整句 title 是伪提取，让位给 AI 的分项 title（REQ-D-01）
+        if ai_items[0].get("title"):
+            slots["title"] = ai_items[0]["title"]
+            used = True
+        draft.queue = [_queue_entry(item) for item in ai_items[1:MAX_QUEUE_ITEMS]]
+        slots["queue_total"] = len(ai_items)
+        slots["queue_index"] = 1
+        if len(ai_items) > MAX_QUEUE_ITEMS:
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, TOO_MANY_ITEMS_MESSAGE)
     if used:
         slots["ai_used"] = True
+
+
+def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDraft:
+    """用 queue 里的下一项开一份新草稿，从该项提取到的字段开始（REQ-D-04）。"""
+    queue = [entry for entry in (draft.queue or [])]
+    if not queue:
+        return draft
+    entry = queue[0]
+    old = draft
+    old.queue = []
+    old.asking = ""
+    old.save(update_fields=["queue", "asking", "updated_at"])
+
+    slots = {}
+    for key in ("title", "remind_before", "submit_method", "location"):
+        if entry.get(key) is not None:
+            slots[key] = entry[key]
+    due_raw = entry.get("due_at")
+    if due_raw:
+        due = datetime.fromisoformat(due_raw)
+        if due > now:
+            slots["due_at"] = _iso(due)
+        else:
+            slots["due_at"] = ""
+    if old.slots.get("on_behalf_of"):
+        slots["on_behalf_of"] = old.slots["on_behalf_of"]
+
+    total = old.slots.get("queue_total") or len(queue) + 1
+    index = int(old.slots.get("queue_index") or 1) + 1
+    slots["queue_total"] = total
+    slots["queue_index"] = index
+
+    new_draft = AssistantDraft.objects.create(
+        user=old.user, classroom=old.classroom, template=old.template,
+        slots=slots, queue=queue[1:],
+    )
+    _say(new_draft, AssistantTurn.ROLE_ASSISTANT, f"接下来是第 {index}/{total} 项。")
+    _advance(new_draft, now)
+    return new_draft
 
 
 def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -> AssistantDraft:
@@ -618,7 +719,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
     draft.slots = slots
     draft.asking = asking
     draft.status = AssistantDraft.STATUS_COLLECTING
-    draft.save(update_fields=["slots", "asking", "status", "updated_at"])
+    draft.save(update_fields=["slots", "asking", "status", "queue", "updated_at"])
     _advance(draft, now)
     return draft
 
@@ -735,17 +836,26 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
         locked.asking = ""
         locked.save(update_fields=["status", "notice", "asking", "updated_at"])
         sent = _dm_count(notice)
-        _say(locked, AssistantTurn.ROLE_ASSISTANT,
-             f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
-             kind=AssistantTurn.KIND_PUBLISHED)
+        remaining = [entry.get("title", "") for entry in (locked.queue or [])]
+        if remaining:
+            index = int(locked.slots.get("queue_index") or 1)
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 f"已发布第 {index} 项，已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。"
+                 f"还有 {len(remaining)} 项：{'、'.join(remaining)}",
+                 list(QUEUE_NEXT_CHOICES), kind=AssistantTurn.KIND_PUBLISHED)
+        else:
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
+                 kind=AssistantTurn.KIND_PUBLISHED)
         return ConfirmResult(notice, sent)
 
 
 def discard(draft: AssistantDraft) -> AssistantDraft:
-    """放弃草稿：标为 discarded，之后可以开始新草稿。"""
+    """放弃草稿：标为 discarded 并清空队列，之后可以开始新草稿（REQ-D-04）。"""
     draft.status = AssistantDraft.STATUS_DISCARDED
     draft.asking = ""
-    draft.save(update_fields=["status", "asking", "updated_at"])
+    draft.queue = []
+    draft.save(update_fields=["status", "asking", "queue", "updated_at"])
     _say(draft, AssistantTurn.ROLE_ASSISTANT, "已放弃本次草稿。")
     return draft
 
@@ -812,6 +922,10 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     classroom = draft.classroom
     audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
     lines = [f"班级：{classroom.name}", f"对象：全班 {audience_count} 人", f"事项：{slots['title']}"]
+    total = slots.get("queue_total")
+    if total and int(total) > 1:
+        index = int(slots.get("queue_index") or 1)
+        lines.insert(0, f"第 {index}/{total} 项")
     teacher_pk = slots.get("on_behalf_of")
     if teacher_pk:
         teacher = _teacher_by_pk(classroom, teacher_pk)

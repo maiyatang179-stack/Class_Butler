@@ -60,6 +60,14 @@ document.getElementById('push-toggle').onclick=function(){devicePush(this.datase
 </script>
 {% endif %}
 {% if is_manager %}
+{% if on_behalf_rows %}
+<h2>学委代发</h2>
+{% for n in on_behalf_rows %}<article class="card notice on-behalf-card"><span class="muted">{{ n.classroom.name }} · {{ n.short_code }}</span>
+<h2>{{ n.publisher_name }}代您发布了 {{ n.short_code }}：{{ n.current_title }}</h2>
+<div class="actions"><a href="{% url 'console-notice-detail' n.classroom_id n.short_code %}">查看详情 ›</a><form method="post" action="{% url 'teacher-ack' n.pk %}">{% csrf_token %}
+<button class="btn" type="submit">知道了</button></form></div></article>
+{% endfor %}
+{% endif %}
 <h2>需要我处理</h2>
 {% for m in manage_rows %}<article class="card notice"><span class="muted">{{ m.classroom.name }} · {{ m.notice.short_code }}</span>
 <h2>{{ m.title }}</h2><p>已过截止时间，还有 {{ m.pending }} 人未完成</p>

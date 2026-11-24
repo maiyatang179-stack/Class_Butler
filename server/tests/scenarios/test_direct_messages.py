@@ -150,7 +150,7 @@ def test_notify_students_idempotent(two_classes, class_a_students):
 def test_new_message_text(two_classes, class_a_students):
     _publish(two_classes)
     message = DirectMessage.objects.filter(kind="new").first()
-    assert message.text == "【物流一班｜WL-001】提交实训报告，截止 11月26日 18:00。"
+    assert message.text == "【物流一班｜WL-001】提交实训报告，截止 11月26日 18:00。\nowner_a发布"
 
 
 def test_revise_sends_change_only_to_pending_students(two_classes, class_a_students):

@@ -17,8 +17,15 @@ from apps.chat.models import ChatMessage, DirectMessage
 from apps.roster.models import Classroom, Membership
 from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.workflows.class_dashboard import overdue_notices_for
+from apps.workflows.direct_messages import publish_by_text
 from apps.workflows.notice_templates import time_label
-from apps.workflows.web_notices import current_revisions, personal, with_revision
+from apps.workflows.web_notices import (
+    ack_teacher_notice,
+    current_revisions,
+    on_behalf_notices,
+    personal,
+    with_revision,
+)
 
 _DM_PREFIX_RE = re.compile(r"^【[^【】｜]+｜[^【】｜]+】")
 
@@ -63,6 +70,7 @@ def tasks(request):
                       {"rows": row_list, "completed": completed, "now": timezone.now(),
                        "data_version": _tasks_version(row_list)})
     manage_rows = overdue_notices_for(request.user)
+    on_behalf_rows = _on_behalf_rows(request.user)
     has_membership = Membership.objects.filter(
         student__web_user=request.user, active=True).exists()
     is_manager = bool(managed_class_ids(request.user))
@@ -72,7 +80,22 @@ def tasks(request):
         "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
         "task_view": True, "classes": conversations(request.user),
         "manage_rows": manage_rows, "has_membership": has_membership, "is_manager": is_manager,
+        "on_behalf_rows": on_behalf_rows,
         "data_version": _tasks_version(rows)})
+
+
+def _on_behalf_rows(user):
+    """学委代发的未知晓提醒：查询逻辑在 workflows 层（5B REQ-A-05）。"""
+    return on_behalf_notices(user)
+
+
+@login_required
+@require_POST
+def teacher_ack(request, pk):
+    """被代发老师点“知道了”：写 teacher_seen_at，卡片消失。"""
+    if not ack_teacher_notice(request.user, pk):
+        raise Http404
+    return redirect("my-tasks")
 
 
 @login_required
@@ -173,6 +196,7 @@ def chat(request, class_id):
         message.task = assigned.get(message.notice_id)
         if message.notice_id:
             message.time_label = time_label(message.notice.template)
+            message.publish_by = publish_by_text(message.notice)
     context = {
         "classroom": room, "feed": feed, "manager": manager, "page": page,
         "request_id": uuid.uuid4(),

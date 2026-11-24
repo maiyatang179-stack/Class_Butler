@@ -18,6 +18,7 @@ class PublishItem(BaseModel):
     due_at: datetime
     remind_before_minutes: int | None = Field(default=None, ge=0, le=1440)
     submission_method: str | None = None
+    location: str | None = None
     evidence: str
 
 
@@ -76,6 +77,8 @@ def validate_result(request: ExtractRequest, result: ExtractResult) -> ExtractRe
                     raise ValueError("提醒时间早于消息发送时间，请确认提醒提前量")
             if item.audience_type == "group" and item.audience_label not in request.known_groups:
                 raise ValueError(f"小组「{item.audience_label}」不在本班名册")
+            if item.location is not None and item.location and item.location not in request.text:
+                raise ValueError("地点必须是原文子串")
     if result.intent == "revise" and result.changes and result.changes.due_at:
         if result.changes.due_at <= request.sent_at:
             raise ValueError("新的截止时间必须晚于消息发送时间")

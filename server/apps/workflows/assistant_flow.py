@@ -5,6 +5,7 @@ AssistantTurn；console 入口只调用本模块，不写业务逻辑。字段�
 使用规则（时间表达式、地点短语、关键词猜模板），AI 不参与。
 """
 
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -12,11 +13,14 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
-from apps.roster.models import Membership
-from apps.roster.permissions import can_publish, managed_class_ids
+from apps.notices.models import Notice, NoticeRevision
+from apps.roster.models import ClassRole, Classroom, Membership
+from apps.roster.permissions import can_publish, is_monitor, managed_class_ids
+from apps.roster.selectors import class_teachers
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
@@ -29,7 +33,7 @@ from apps.workflows.notice_templates import (
     time_label,
     with_defaults,
 )
-from apps.workflows.publish_notice import PublishItem, publish_notice
+from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
 
 DETAILS_FIELDS = ("location", "materials", "link", "submit_method")
 
@@ -45,7 +49,9 @@ _REMIND_RE = re.compile(r"^(?:提前)?(\d{1,3})(小时|分钟|天)$")
 
 _MERIDIEM = r"(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)"
 _MINUTE = r"(半|一刻|三刻|\d{1,2})?分?"
-_BEFORE = r"(?:之前|以前|前)?"
+# D-13：紧挨时间的“截止 / 截止前 / 截止到 / 前截止”跟随时间一起去掉
+_BEFORE = r"\s*(?:截止前|截止到|截止|之前|以前|前)?\s*(?:截止)?"
+_LEADING = r"(?:截止到|截止)?"
 
 _ABS_RE = re.compile(
     r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
@@ -57,10 +63,10 @@ _WEEK_RE = re.compile(
     r"(下)?(本|这)?周([一二三四五六日天])\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
 )
 _TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
-_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
-_ABS_DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日" + _BEFORE)
-_REL_DATE_RE = re.compile(r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
-_WEEK_DATE_RE = re.compile(r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
+_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + r"\s*" + _BEFORE)
+_ABS_DATE_RE = re.compile(_LEADING + r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _BEFORE)
+_REL_DATE_RE = re.compile(_LEADING + r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
+_WEEK_DATE_RE = re.compile(_LEADING + r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
 DATE_ONLY_PATTERNS = (_ABS_DATE_RE, _REL_DATE_RE, _WEEK_DATE_RE)
 DEFAULT_DATE_HOUR = 18
 _LOCATION_RE = re.compile(
@@ -279,6 +285,93 @@ def _needs(draft: AssistantDraft, field: str) -> bool:
     return draft.template in TEMPLATES and field in {f.key for f in TEMPLATES[draft.template].fields}
 
 
+NO_TEACHER_MESSAGE = "本班还没有老师，请联系管理员"
+ON_BEHALF_QUESTION = "代哪位老师发布？"
+ON_BEHALF_RETRY_MESSAGE = "没有找到这位老师，请点下面的选项选择本班老师"
+ON_BEHALF_MISSING_MESSAGE = "请先选择代哪位老师发布"
+
+
+def _display_name(user) -> str:
+    return (user.get_full_name() or user.username).strip()
+
+
+def _teacher_choice_label(user, teachers) -> str:
+    """代发选项显示文字：出现同名老师时用“姓名（用户名）”区分（D-4）。"""
+    name = _display_name(user)
+    same_name = [t for t in teachers if _display_name(t) == name]
+    if len(same_name) > 1:
+        return f"{name}（{user.username}）"
+    return name
+
+
+def _teacher_by_label(classroom, label: str):
+    """按选项显示文字找回本班老师；找不到返回 None（防伪造）。"""
+    teachers = class_teachers(classroom)
+    for teacher in teachers:
+        if _teacher_choice_label(teacher, teachers) == label.strip():
+            return teacher
+    return None
+
+
+def _teacher_by_pk(classroom, pk: str):
+    try:
+        return ClassRole.objects.select_related("web_user").get(
+            classroom=classroom, role=ClassRole.ROLE_TEACHER, web_user_id=pk
+        ).web_user
+    except (ClassRole.DoesNotExist, ValueError, TypeError):
+        return None
+
+
+def _is_monitor_publisher(user, classroom) -> bool:
+    """学委代发判定（D-1）：管理员不走代发，权限判断用 permissions.is_monitor。"""
+    if user.is_superuser:
+        return False
+    return is_monitor(user, classroom)
+
+
+def can_change_on_behalf(draft: AssistantDraft) -> bool:
+    """确认卡片能否修改发布身份（D-3）：学委且本班老师多于 1 位。
+
+    只读判定，供视图 _page/_editable_field 与 edit_field 三处共用，
+    保证“显示按钮”与“允许修改”判定同源。
+    """
+    return (
+        draft.status == AssistantDraft.STATUS_CONFIRMING
+        and _is_monitor_publisher(draft.user, draft.classroom)
+        and len(class_teachers(draft.classroom)) > 1
+    )
+
+
+def _ensure_on_behalf(draft: AssistantDraft, slots: dict) -> bool:
+    """学委代发前置：确定代哪位老师；返回是否可以继续收集字段。
+
+    老师/管理员直接放行；学委则按本班老师人数自动选中、追问或禁止。
+    """
+    if not _is_monitor_publisher(draft.user, draft.classroom):
+        return True
+    if slots.get("on_behalf_of"):
+        return True
+    teachers = class_teachers(draft.classroom)
+    if not teachers:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, NO_TEACHER_MESSAGE)
+        return False
+    if len(teachers) == 1:
+        slots["on_behalf_of"] = str(teachers[0].pk)
+        draft.slots = slots
+        draft.save(update_fields=["slots", "updated_at"])
+        return True
+    _asking_turn(draft, _ON_BEHALF_FIELD)
+    return False
+
+
+class _OnBehalfField:
+    key = "on_behalf_of"
+    question = ON_BEHALF_QUESTION
+
+
+_ON_BEHALF_FIELD = _OnBehalfField()
+
+
 def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None,
          kind: str = "") -> AssistantTurn:
     """记一条对话消息；带快捷选项的消息默认 kind=ask，页面据此显示按钮。"""
@@ -295,6 +388,9 @@ def _asking_turn(draft: AssistantDraft, field) -> None:
         choices = [label for label, _ in due_at_choices(timezone.now(), draft.classroom.timezone)]
     elif field.key == "remind_before":
         choices = list(REMIND_CHOICES)
+    elif field.key == "on_behalf_of":
+        teachers = class_teachers(draft.classroom)
+        choices = [_teacher_choice_label(t, teachers) for t in teachers]
     draft.asking = field.key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.save(update_fields=["asking", "status", "updated_at"])
@@ -321,7 +417,6 @@ def start_or_resume(user) -> AssistantDraft:
 
 
 def _first_classroom(class_ids):
-    from apps.roster.models import Classroom
 
     return Classroom.objects.filter(pk=next(iter(class_ids))).first()
 
@@ -357,10 +452,23 @@ def answer_choice(draft: AssistantDraft, value: str, now: datetime | None = None
     """处理快捷选项点击：value 必须是当前追问那条消息的选项之一。
 
     旧消息下的选项或草稿不在追问时一律拒绝，不写入 slots（C-1）。
+    多事项发布后的“继续下一项/不用了”挂在发布结果消息上（REQ-D-03）。
     """
     now = now or timezone.now()
     value = value.strip()
     draft = AssistantDraft.objects.get(pk=draft.pk)
+    if draft.status == AssistantDraft.STATUS_PUBLISHED and draft.queue:
+        published_turn = draft.turns.filter(
+            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_PUBLISHED
+        ).last()
+        if published_turn is not None and value in (published_turn.choices or []):
+            _say(draft, AssistantTurn.ROLE_USER, value)
+            if value == "继续下一项":
+                return _start_next_queue_item(draft, now)
+            draft.queue = []
+            draft.save(update_fields=["queue", "updated_at"])
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, "好的，剩下的不发了。")
+            return draft
     current_ask = draft.turns.filter(
         role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK
     ).last()
@@ -379,8 +487,202 @@ def _keep_extracted(draft: AssistantDraft, slots: dict, title_candidate: str, lo
         slots["location"] = location
 
 
-def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -> AssistantDraft:
-    """用户输入文字：先当作当前追问字段的答案，再按规则提取补齐其余缺项。"""
+MAX_QUEUE_ITEMS = 5
+TOO_MANY_ITEMS_MESSAGE = f"一次最多 {MAX_QUEUE_ITEMS} 项，其余请分开发"
+QUEUE_NEXT_CHOICES = ("继续下一项", "不用了")
+
+logger = logging.getLogger(__name__)
+
+
+def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
+    """AI 预取一句话通知的全部事项；未配置/出错/校验失败时返回空列表。
+
+    D-7：只读不写、不发数据库写事务，由视图在 transaction.atomic() 之外
+    调用，结果传给 handle_text；handle_text 及其调用链不再发网络请求。
+    D-8：失败记 logger.warning（班级 id 与异常类型，不记原文），仍静默
+    退回规则提取。
+    D-16：没有进行中草稿时按 start_or_resume 的规则只读推断班级——
+    只管一个班就用这个班的时区调用（发完一条接着发下一条的第一句话
+    也能预取）；管多个班不调用（之后本来就要先选班）。不在预取里建草稿。
+    """
+    now = now or timezone.now()
+    text = text.strip()
+    if not text:
+        return []
+    draft = AssistantDraft.objects.filter(
+        user=user, status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
+    ).select_related("classroom").first()
+    if draft is not None:
+        if draft.classroom is None or draft.template or draft.asking:
+            return []
+        classroom = draft.classroom
+    else:
+        class_ids = managed_class_ids(user)
+        if len(class_ids) != 1:
+            return []
+        classroom = _first_classroom(class_ids)
+        if classroom is None:
+            return []
+    try:
+        from apps.interpretation.providers.http_model import get_provider
+        from apps.interpretation.schemas import ExtractRequest
+
+        request = ExtractRequest(
+            text=text, sent_at=now, timezone=classroom.timezone, known_groups=[],
+        )
+        result = get_provider().extract(request)
+    except Exception as exc:
+        logger.warning("AI 提取失败 classroom=%s error=%s", classroom.pk, type(exc).__name__)
+        return []
+    if result.intent != "publish" or not result.items:
+        return []
+    items = []
+    for item in result.items:
+        # D-11：逐项校验证据与地点是否出现在原文里，不合格的项丢掉；
+        # 时间已过去的项保留（由合并层/追问处理）；提醒来不及的丢提醒留项。
+        if not item.evidence or item.evidence not in text:
+            continue
+        if item.location and item.location not in text:
+            continue
+        remind = item.remind_before_minutes
+        if remind is not None and item.due_at is not None:
+            if (item.due_at - timedelta(minutes=remind)) <= now:
+                remind = None
+        items.append({
+            "title": item.title,
+            "due_at": item.due_at,
+            "remind_before": remind,
+            "submit_method": item.submission_method,
+            "location": item.location,
+        })
+    return items
+
+
+def _queue_entry(item: dict) -> dict:
+    """把 AI 提取的一项转成可存进 queue（JSON）的字典。"""
+    entry = dict(item)
+    due = entry.get("due_at")
+    if due is not None and not isinstance(due, str):
+        entry["due_at"] = _iso(due)
+    return {key: value for key, value in entry.items() if value is not None}
+
+
+def _merge_one_ai_item(draft: AssistantDraft, slots: dict, ai_item: dict, now: datetime) -> bool:
+    """规则字段优先，AI 只补规则没提取到的（REQ-C-03）；AI 的过去时间不采用。"""
+    used = False
+    if not slots.get("title") and ai_item.get("title"):
+        slots["title"] = ai_item["title"]
+        used = True
+    ai_due = ai_item.get("due_at")
+    if isinstance(ai_due, str):
+        ai_due = datetime.fromisoformat(ai_due)
+    if not slots.get("due_at") and ai_due is not None and ai_due > now:
+        slots["due_at"] = _iso(ai_due)
+        used = True
+    if slots.get("remind_before") in (None, "") and ai_item.get("remind_before") is not None:
+        slots["remind_before"] = ai_item["remind_before"]
+        used = True
+    if not slots.get("submit_method") and ai_item.get("submit_method"):
+        slots["submit_method"] = ai_item["submit_method"]
+        used = True
+    if not slots.get("location") and _needs(draft, "location") and ai_item.get("location"):
+        slots["location"] = ai_item["location"]
+        used = True
+    return used
+
+
+def _merge_ai_fields(draft: AssistantDraft, slots: dict, ai_items: list[dict], now: datetime,
+                     is_new_input: bool) -> None:
+    """合并 AI 预取结果与规则提取（REQ-C-03 / D-10）。
+
+    ai_items 由视图在事务外用 prefetch_ai 预取（D-7），此处不发网络
+    请求。单项时规则字段优先、AI 只补缺；AI 返回 2 个以上事项时启用
+    队列（REQ-D-01），所有项的事项、时间、地点以 AI 为准，规则提取的
+    结果不再合并进去（D-10）：AI 某项缺字段照常追问。
+    """
+    if not is_new_input or not ai_items:
+        return
+    if len(ai_items) > 1:
+        slots["title"] = ai_items[0].get("title") or slots.get("title") or ""
+        ai_due = ai_items[0].get("due_at")
+        if isinstance(ai_due, str):
+            ai_due = datetime.fromisoformat(ai_due)
+        if ai_due is not None and ai_due > now:
+            slots["due_at"] = _iso(ai_due)
+        elif ai_due is not None:
+            slots["due_at"] = ""
+        ai_location = ai_items[0].get("location")
+        if ai_location and _needs(draft, "location"):
+            slots["location"] = ai_location
+        if ai_items[0].get("remind_before") is not None:
+            slots["remind_before"] = ai_items[0]["remind_before"]
+        if ai_items[0].get("submit_method"):
+            slots["submit_method"] = ai_items[0]["submit_method"]
+        draft.queue = [_queue_entry(item) for item in ai_items[1:MAX_QUEUE_ITEMS]]
+        slots["queue_total"] = len(ai_items)
+        slots["queue_index"] = 1
+        slots["ai_used"] = True
+        if len(ai_items) > MAX_QUEUE_ITEMS:
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, TOO_MANY_ITEMS_MESSAGE)
+        return
+    used = _merge_one_ai_item(draft, slots, ai_items[0], now)
+    if used:
+        slots["ai_used"] = True
+
+
+def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDraft:
+    """用 queue 里的下一项开一份新草稿，从该项提取到的字段开始（REQ-D-04）。
+
+    D-9：每项按自己的事项标题用 guess_template 判断模板，不沿用上一项。
+    D-12：队列开出的草稿统一设 ai_used=True。
+    """
+    queue = [entry for entry in (draft.queue or [])]
+    if not queue:
+        return draft
+    entry = queue[0]
+    old = draft
+    old.queue = []
+    old.asking = ""
+    old.save(update_fields=["queue", "asking", "updated_at"])
+
+    slots = {}
+    for key in ("title", "remind_before", "submit_method", "location"):
+        if entry.get(key) is not None:
+            slots[key] = entry[key]
+    due_raw = entry.get("due_at")
+    if due_raw:
+        due = datetime.fromisoformat(due_raw)
+        if due > now:
+            slots["due_at"] = _iso(due)
+        else:
+            slots["due_at"] = ""
+    if old.slots.get("on_behalf_of"):
+        slots["on_behalf_of"] = old.slots["on_behalf_of"]
+
+    total = old.slots.get("queue_total") or len(queue) + 1
+    index = int(old.slots.get("queue_index") or 1) + 1
+    slots["queue_total"] = total
+    slots["queue_index"] = index
+    slots["ai_used"] = True
+
+    template = guess_template(entry.get("title") or "")
+    new_draft = AssistantDraft.objects.create(
+        user=old.user, classroom=old.classroom, template=template,
+        slots=slots, queue=queue[1:],
+    )
+    _say(new_draft, AssistantTurn.ROLE_ASSISTANT, f"接下来是第 {index}/{total} 项。")
+    _advance(new_draft, now)
+    return new_draft
+
+
+def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
+                ai_items: list[dict] | None = None) -> AssistantDraft:
+    """用户输入文字：先当作当前追问字段的答案，再按规则提取补齐其余缺项。
+
+    一句新的通知（未选模板且不在追问中）会先走规则提取，再用 AI 补
+    规则没提取到的字段（5B REQ-C-03）；AI 结果由视图在事务外用
+    prefetch_ai 预取后经 ai_items 传入（D-7），本函数不发网络请求。
+    """
     now = now or timezone.now()
     text = text.strip()
     if not text:
@@ -392,14 +694,32 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
         _say(draft, AssistantTurn.ROLE_ASSISTANT, "请先选择要在哪个班发通知。")
         return draft
 
+    is_new_input = not draft.template and not draft.asking
     if not draft.template:
-        key = guess_template(text)
+        # D-9：多事项时第 1 项按 AI 事项标题猜模板；单项/无 AI 按整句猜
+        multi_first_title = ""
+        if ai_items and len(ai_items) > 1 and ai_items[0].get("title"):
+            multi_first_title = ai_items[0]["title"]
+        key = guess_template(multi_first_title or text)
         draft.template = key
         draft.save(update_fields=["template", "updated_at"])
         _say(draft, AssistantTurn.ROLE_ASSISTANT, f"看起来是「{TEMPLATES[key].label}」，按这个模板继续。")
 
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
         _say(draft, AssistantTurn.ROLE_ASSISTANT, CONFIRMING_GUIDE_MESSAGE)
+        return draft
+
+    if is_new_input and ai_items and len(ai_items) >= 2:
+        # D-17：新的一句通知且 AI 返回 2 项以上时完全以 AI 为准：
+        # 跳过规则提取的事项、时间、地点（也跳过“时间已经过去”的
+        # 提前返回），只用 AI 的结果；哪一项缺字段就追问哪一项。
+        slots = dict(draft.slots)
+        _merge_ai_fields(draft, slots, ai_items, now, True)
+        draft.slots = slots
+        draft.asking = ""
+        draft.status = AssistantDraft.STATUS_COLLECTING
+        draft.save(update_fields=["slots", "asking", "status", "queue", "updated_at"])
+        _advance(draft, now)
         return draft
 
     tz = draft.classroom.timezone
@@ -410,7 +730,22 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
     asking = draft.asking
 
     if asking:
-        if asking == "due_at":
+        if asking == "on_behalf_of":
+            teacher = _teacher_by_label(draft.classroom, text)
+            if teacher is None:
+                teachers = class_teachers(draft.classroom)
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, ON_BEHALF_RETRY_MESSAGE,
+                     [_teacher_choice_label(t, teachers) for t in teachers])
+                return draft
+            slots["on_behalf_of"] = str(teacher.pk)
+            draft.slots = slots
+            draft.asking = ""
+            draft.save(update_fields=["slots", "asking", "updated_at"])
+            _say(draft, AssistantTurn.ROLE_ASSISTANT,
+                 f"好的，将代{_display_name(teacher)}发布。")
+            _advance(draft, now)
+            return draft
+        elif asking == "due_at":
             if parsed_when is None:
                 _say(draft, AssistantTurn.ROLE_ASSISTANT, TIME_RETRY_MESSAGE,
                      [label for label, _ in due_at_choices(now, tz)])
@@ -456,11 +791,12 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
         slots["location"] = location
     if title_candidate and not slots.get("title"):
         slots["title"] = title_candidate
+    _merge_ai_fields(draft, slots, ai_items or [], now, is_new_input)
 
     draft.slots = slots
     draft.asking = asking
     draft.status = AssistantDraft.STATUS_COLLECTING
-    draft.save(update_fields=["slots", "asking", "status", "updated_at"])
+    draft.save(update_fields=["slots", "asking", "status", "queue", "updated_at"])
     _advance(draft, now)
     return draft
 
@@ -482,10 +818,18 @@ def parse_remind(text: str) -> int | None:
 
 
 def edit_field(draft: AssistantDraft, field: str, now: datetime | None = None) -> AssistantDraft:
-    """确认卡片上点“修改某项”：回到 collecting，只追问这一项。"""
+    """确认卡片上点“修改某项”：回到 collecting，只追问这一项。
+
+    D-3：field 为 on_behalf_of 时重新追问代哪位老师发布（多老师学委）。
+    """
     now = now or timezone.now()
     if draft.status != AssistantDraft.STATUS_CONFIRMING:
         raise FlowError("NOT_CONFIRMING", "只有待确认的草稿才能修改")
+    if field == "on_behalf_of":
+        if not can_change_on_behalf(draft):
+            raise FlowError("UNKNOWN_FIELD", "当前不能修改发布身份")
+        _asking_turn(draft, _ON_BEHALF_FIELD)
+        return draft
     try:
         spec = field_of(draft.template, field)
     except KeyError:
@@ -510,6 +854,16 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
         if not can_publish(user, locked.classroom):
             raise FlowError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
 
+        # D-2：学委确认时缺代发身份（旧草稿/走到卡片后才成为学委）：
+        # 不发布，退回追问代哪位老师；本班无老师则提示后留在确认卡片。
+        if _is_monitor_publisher(user, locked.classroom) and not locked.slots.get("on_behalf_of"):
+            if not class_teachers(locked.classroom):
+                _say(locked, AssistantTurn.ROLE_ASSISTANT, NO_TEACHER_MESSAGE)
+                return None
+            _say(locked, AssistantTurn.ROLE_ASSISTANT, ON_BEHALF_MISSING_MESSAGE)
+            _asking_turn(locked, _ON_BEHALF_FIELD)
+            return None
+
         slots, _filled = with_defaults(locked.template, locked.slots)
         due = _load_due(slots)
         if due is not None and due <= now:
@@ -528,20 +882,45 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             remind = int(remind) or None
         details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
 
-        notice = publish_notice(
-            classroom=locked.classroom,
-            author=user,
-            item=PublishItem(
-                title=slots["title"],
-                audience_type="class",
-                audience_label="",
-                due_at=due,
-                remind_before_minutes=int(remind) if remind is not None else None,
-                evidence=slots["title"],
-            ),
-            template=locked.template,
-            details=details,
-        )
+        # D-6：查重前先锁班级（锁顺序与 publish_notice 一致：先草稿后班级），
+        # 防止两个人同时确认各发一条相同通知。
+        Classroom.objects.select_for_update().get(pk=locked.classroom_id)
+        # REQ-B-02：confirm 时复检重复——卡片没提示过的新重复拦下，重新出带提示的卡片
+        duplicate = _find_duplicate(locked.classroom, slots["title"], due)
+        if duplicate is not None and slots.get("dup_warned") != duplicate.short_code:
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 "确认前发现已有相同通知，请核对后再决定。",
+                 kind=AssistantTurn.KIND_REPLY)
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 confirmation_card(locked, now), kind=AssistantTurn.KIND_CARD)
+            return None
+
+        on_behalf = None
+        teacher_pk = slots.get("on_behalf_of")
+        if teacher_pk:
+            on_behalf = _teacher_by_pk(locked.classroom, teacher_pk)
+            if on_behalf is None:
+                raise FlowError("INVALID_ON_BEHALF", "代发的老师不属于本班，请重新选择")
+
+        try:
+            notice = publish_notice(
+                classroom=locked.classroom,
+                author=user,
+                item=PublishItem(
+                    title=slots["title"],
+                    audience_type="class",
+                    audience_label="",
+                    due_at=due,
+                    remind_before_minutes=int(remind) if remind is not None else None,
+                    evidence=slots["title"],
+                ),
+                template=locked.template,
+                details=details,
+                on_behalf_of=on_behalf,
+            )
+        except PublishError as exc:
+            # REQ-B-03（原审查 B6）：发布失败转成对话内提示，不 500
+            raise FlowError("PUBLISH_FAILED", f"发布失败：{exc.message}") from exc
         ChatMessage.objects.create(
             classroom=locked.classroom,
             author=user,
@@ -555,17 +934,26 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
         locked.asking = ""
         locked.save(update_fields=["status", "notice", "asking", "updated_at"])
         sent = _dm_count(notice)
-        _say(locked, AssistantTurn.ROLE_ASSISTANT,
-             f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
-             kind=AssistantTurn.KIND_PUBLISHED)
+        remaining = [entry.get("title", "") for entry in (locked.queue or [])]
+        if remaining:
+            index = int(locked.slots.get("queue_index") or 1)
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 f"已发布第 {index} 项，已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。"
+                 f"还有 {len(remaining)} 项：{'、'.join(remaining)}",
+                 list(QUEUE_NEXT_CHOICES), kind=AssistantTurn.KIND_PUBLISHED)
+        else:
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
+                 kind=AssistantTurn.KIND_PUBLISHED)
         return ConfirmResult(notice, sent)
 
 
 def discard(draft: AssistantDraft) -> AssistantDraft:
-    """放弃草稿：标为 discarded，之后可以开始新草稿。"""
+    """放弃草稿：标为 discarded 并清空队列，之后可以开始新草稿（REQ-D-04）。"""
     draft.status = AssistantDraft.STATUS_DISCARDED
     draft.asking = ""
-    draft.save(update_fields=["status", "asking", "updated_at"])
+    draft.queue = []
+    draft.save(update_fields=["status", "asking", "queue", "updated_at"])
     _say(draft, AssistantTurn.ROLE_ASSISTANT, "已放弃本次草稿。")
     return draft
 
@@ -575,7 +963,13 @@ def _dm_count(notice) -> int:
 
 
 def _advance(draft: AssistantDraft, now: datetime) -> None:
-    """都齐了就进入确认并给卡片；否则追问下一个缺少的必填项。"""
+    """都齐了就进入确认并给卡片；否则追问下一个缺少的必填项。
+
+    学委代发：先确定代哪位老师（自动选中/追问/本班无老师禁止），
+    再进入模板字段收集（5B REQ-A-02）。
+    """
+    if not _ensure_on_behalf(draft, dict(draft.slots)):
+        return
     field = next_missing(draft.template, draft.slots)
     if field is not None:
         _asking_turn(draft, field)
@@ -626,6 +1020,15 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     classroom = draft.classroom
     audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
     lines = [f"班级：{classroom.name}", f"对象：全班 {audience_count} 人", f"事项：{slots['title']}"]
+    total = slots.get("queue_total")
+    if total and int(total) > 1:
+        index = int(slots.get("queue_index") or 1)
+        lines.insert(0, f"第 {index}/{total} 项")
+    teacher_pk = slots.get("on_behalf_of")
+    if teacher_pk:
+        teacher = _teacher_by_pk(classroom, teacher_pk)
+        if teacher is not None:
+            lines.insert(1, f"发布身份：{_display_name(draft.user)}代{_display_name(teacher)}")
     due = _load_due(slots)
     if due is not None:
         local = _local(due, classroom.timezone)
@@ -650,5 +1053,38 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
             lines.append(f"提醒：{remind_text(effective, draft.template)}{suffix}")
     elif remind is not None:
         lines.append(f"提醒：{remind_text(int(remind), draft.template)}")
-    lines.append("确认无误请点“确认发布”。")
+    duplicate = _find_duplicate(classroom, slots["title"], due)
+    warned = duplicate.short_code if duplicate is not None else ""
+    if draft.slots.get("dup_warned") != warned:
+        draft.slots = dict(draft.slots, dup_warned=warned)
+        draft.save(update_fields=["slots", "updated_at"])
+    if duplicate is not None:
+        lines.insert(0, f"⚠ 已有相同通知 {duplicate.short_code}，确认后会再发一次")
+        lines.append("确认无误请点“仍要发布”。")
+    else:
+        lines.append("确认无误请点“确认发布”。")
+    if draft.slots.get("ai_used"):
+        lines.append("（部分内容由 AI 识别，请核对）")
     return "\n".join(lines)
+
+
+def _find_duplicate(classroom, title: str, due):
+    """查同班 active 通知里当前版本标题与截止时间均相同的（5B REQ-B-01）。
+
+    D-5：一条 JOIN 查询直接定位，返回最新的重复 Notice，没有返回 None。
+    """
+    if due is None:
+        return None
+    revision = (
+        NoticeRevision.objects.filter(
+            notice__classroom=classroom,
+            notice__status=Notice.STATUS_ACTIVE,
+            revision=F("notice__current_revision"),
+            title=title,
+            due_at=due,
+        )
+        .select_related("notice")
+        .order_by("-notice__created_at")
+        .first()
+    )
+    return revision.notice if revision is not None else None

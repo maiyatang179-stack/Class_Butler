@@ -17,6 +17,7 @@ from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.workflows.assistant_flow import (
     FlowError,
     answer_choice,
+    can_change_on_behalf,
     choose_class,
     choose_template,
     confirm,
@@ -25,11 +26,12 @@ from apps.workflows.assistant_flow import (
     ensure_card,
     handle_text,
     post_reply,
+    prefetch_ai,
     start_or_resume,
 )
 from apps.workflows.notice_templates import TEMPLATES, field_of, template_buttons
 
-EDITABLE_FIELDS = ("title", "due_at", "location", "materials", "link", "submit_method", "remind_before")
+EDITABLE_FIELDS = ("title", "due_at", "location", "materials", "link", "submit_method", "remind_before", "on_behalf_of")
 OPEN_STATUSES = (AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING)
 
 
@@ -75,6 +77,11 @@ def _post(request):
     invalid = _validate_params(request)
     if invalid is not None:
         return invalid
+    # D-7：AI 预取在写事务之外执行，避免模型请求期间锁库
+    action = request.POST.get("action", "")
+    ai_items = None
+    if action == "text":
+        ai_items = prefetch_ai(request.user, request.POST.get("text", "").strip())
     with transaction.atomic():
         _entry, created = AssistantRequest.objects.get_or_create(
             user=request.user, request_id=request_id
@@ -83,7 +90,7 @@ def _post(request):
             return redirect("assistant-chat")
         result = None
         try:
-            result = _dispatch(request, request.POST.get("action", ""))
+            result = _dispatch(request, action, ai_items)
         except FlowError as exc:
             _reply_flow_error(request, exc)
         if isinstance(result, HttpResponseBadRequest):
@@ -94,12 +101,12 @@ def _post(request):
     return redirect("assistant-chat")
 
 
-def _dispatch(request, action):
+def _dispatch(request, action, ai_items=None):
     user = request.user
     if action == "template":
         choose_template(start_or_resume(user), request.POST.get("key", ""))
     elif action == "text":
-        handle_text(start_or_resume(user), request.POST.get("text", "").strip())
+        handle_text(start_or_resume(user), request.POST.get("text", "").strip(), ai_items=ai_items)
     elif action == "choice":
         answer_choice(start_or_resume(user), request.POST.get("value", ""))
     elif action == "confirm":
@@ -121,11 +128,16 @@ def _dispatch(request, action):
 
 
 def _editable_field(draft, field: str) -> bool:
-    """field 必须同时在可修改字段里、在当前模板的字段里。"""
+    """field 必须同时在可修改字段里、在当前模板的字段里。
+
+    D-3：on_behalf_of 不走模板字段校验，只看 can_change_on_behalf。
+    """
     if field not in EDITABLE_FIELDS:
         return False
     if draft.status != AssistantDraft.STATUS_CONFIRMING:
         return False
+    if field == "on_behalf_of":
+        return can_change_on_behalf(draft)
     return field in {f.key for f in TEMPLATES[draft.template].fields}
 
 
@@ -172,6 +184,8 @@ def _page(request):
         for key in EDITABLE_FIELDS:
             if key in template_fields:
                 editable.append((key, field_of(draft.template, key).label))
+        if can_change_on_behalf(draft):
+            editable.insert(0, ("on_behalf_of", "发布身份"))
     if draft.asking:
         asking_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK

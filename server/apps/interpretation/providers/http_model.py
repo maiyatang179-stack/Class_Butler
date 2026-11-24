@@ -19,7 +19,7 @@ from apps.interpretation.schemas import (
     validate_result,
 )
 
-PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "extract_zh_v1.txt"
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "extract_zh_v2.txt"
 
 
 def load_prompt() -> str:

@@ -27,6 +27,23 @@ def _prefix(notice) -> str:
     return f"【{notice.classroom.name}｜{notice.short_code}】"
 
 
+def _display_name(user) -> str:
+    if user is None:
+        return ""
+    return (user.get_full_name() or user.username).strip()
+
+
+def publish_by_text(notice) -> str:
+    """发布身份文案：代发写“陈学委代林老师发布”，本人发布写“林老师发布”。"""
+    author = notice.published_by
+    teacher = notice.on_behalf_of
+    if author is None:
+        return ""
+    if teacher is not None and teacher.pk != author.pk:
+        return f"{_display_name(author)}代{_display_name(teacher)}发布"
+    return f"{_display_name(author)}发布"
+
+
 def _revision_text(notice) -> str:
     revision = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision)
     parts = []
@@ -44,6 +61,9 @@ def _revision_text(notice) -> str:
         parts.append(f"链接：{details['link']}")
     if details.get("submit_method"):
         parts.append(f"提交方式：{details['submit_method']}")
+    by_text = publish_by_text(notice)
+    if by_text:
+        parts.append(by_text)
     return "\n".join(parts)
 
 

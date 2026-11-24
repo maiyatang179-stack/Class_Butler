@@ -133,7 +133,14 @@ def test_class_switch_rejects_foreign_class(two_classes, client):
     ).exists(), "不得切换到不属于自己的班"
 
 
-def test_choice_post_uses_quick_option(two_classes, client):
+def test_choice_post_uses_quick_option(two_classes, client, monkeypatch):
+    """固定 now（D-14：时间相关测试不依赖当前时钟）。"""
+    from datetime import UTC, datetime
+
+    import django.utils.timezone as djtz
+
+    now = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)  # 北京 17:00，今天 18:00 未过
+    monkeypatch.setattr(djtz, "now", lambda: now)
     client.force_login(two_classes.user_a)
     client.post(reverse("assistant-chat"), {
         "action": "template", "key": "other", "request_id": "77777777-7777-7777-7777-777777777777",
@@ -304,7 +311,7 @@ def test_past_time_shows_quick_choices_and_restart(two_classes, client, monkeypa
     body = client.get(assistant).content.decode()
     assert "这个时间已经过去了" in body
     assert "明天 18:00" in body, "过去时间重新追问应显示快捷选项按钮"
-    assert "今天 18:00" in body
+    assert "今天 18:00" not in body, "D-14：已过的今天 18:00 不再出现在快捷选项"
     assert "重新开始" in body, "追问过程中应有“重新开始”按钮"
     assert "放弃</button>" not in body, "确认卡片上的“放弃”按钮应删除"
 

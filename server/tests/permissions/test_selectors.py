@@ -67,3 +67,22 @@ def test_view_class_requires_role_or_membership(two_classes, django_user_model):
     Membership.objects.create(classroom=two_classes.class_a, student=s)
     assert can_view_class(student, two_classes.class_a)
     assert not can_view_class(student, two_classes.class_b)
+
+def test_class_teachers_returns_only_teachers(two_classes, django_user_model):
+    """D-1：class_teachers 只返回本班全部老师，不含学委与学生；空班返回空。"""
+    from apps.roster.models import ClassRole
+    from apps.roster.selectors import class_teachers
+
+    extra = django_user_model.objects.create_user("teacher_extra", password="pw")
+    ClassRole.objects.create(
+        classroom=two_classes.class_a, web_user=extra, role=ClassRole.ROLE_TEACHER
+    )
+    teachers = class_teachers(two_classes.class_a)
+    assert set(teachers) == {two_classes.user_a, extra}, "应返回本班全部老师（含增配的第二位）"
+    assert two_classes.teacher_a not in teachers, "学委不算本班老师"
+    assert two_classes.user_b not in teachers, "别班老师不算本班老师"
+
+    from apps.roster import services as roster_services
+
+    empty = roster_services.create_classroom("空班", "EM")
+    assert class_teachers(empty) == []

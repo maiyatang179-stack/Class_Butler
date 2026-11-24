@@ -60,6 +60,7 @@ class AssistantDraft(models.Model):
     classroom = models.ForeignKey("roster.Classroom", null=True, blank=True, on_delete=models.PROTECT)
     template = models.CharField(max_length=16, blank=True, default="")
     slots = models.JSONField(default=dict)
+    queue = models.JSONField(default=list, blank=True, verbose_name="待处理的多事项队列")
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_COLLECTING)
     asking = models.CharField(max_length=32, blank=True, default="")
     notice = models.ForeignKey("notices.Notice", null=True, blank=True, on_delete=models.PROTECT)

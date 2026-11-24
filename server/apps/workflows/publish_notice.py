@@ -26,14 +26,18 @@ class PublishItem:
     due_at: object
     remind_before_minutes: int | None
     evidence: str
+    location: str | None = None
 
 
 def publish_notice(*, classroom: Classroom, author, item: PublishItem,
-                   template: str = "other", details: dict | None = None) -> Notice:
+                   template: str = "other", details: dict | None = None,
+                   on_behalf_of=None) -> Notice:
     """网站发布入口：author 为登录用户，按用户×班级双重校验授权。
 
     template 与 details 来自助手对话窗口：模板类型与地点、材料、链接等
     明细一并写入通知与快照，供私聊文案和群聊卡片展示。
+    on_behalf_of 为学委代发场景中被代发的老师（5B）：published_by 记
+    实际发布人，on_behalf_of 记代哪位老师，旧调用不传均为空。
     """
     with transaction.atomic():
         classroom = Classroom.objects.select_for_update().get(pk=classroom.pk)
@@ -60,10 +64,15 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
             template=template,
             current_revision=1,
             created_by=author.username,
+            published_by=author,
+            on_behalf_of=on_behalf_of,
         )
         remind_at = None
         if item.remind_before_minutes:
             remind_at = item.due_at - timedelta(minutes=item.remind_before_minutes)
+        details = dict(details or {})
+        if item.location:
+            details.setdefault("location", item.location)
         NoticeRevision.objects.create(
             notice=notice,
             revision=1,
@@ -71,7 +80,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
             source_excerpt=item.evidence,
             due_at=item.due_at,
             remind_at=remind_at,
-            details=details or {},
+            details=details,
             group_plan=group_plan if item.audience_type == "group" else None,
             audience_snapshot=[
                 {"student_id": str(m.student_id), "student_no": m.student.student_no, "group_key": m.group_key}

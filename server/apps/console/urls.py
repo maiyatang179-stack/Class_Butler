@@ -9,6 +9,7 @@ urlpatterns = [
     path("tasks/push/", reminders.subscription, name="push-subscription"),
     path("tasks/", campus.tasks, name="my-tasks"),
     path("tasks/<uuid:pk>/receipt/", campus.receipt, name="task-receipt"),
+    path("tasks/<uuid:pk>/teacher-ack/", campus.teacher_ack, name="teacher-ack"),
     path("chats/", campus.rooms, name="chat-list"),
     path("messages/assistant/", campus.assistant_inbox, name="assistant-inbox"),
     path("assistant/", assistant_window.assistant_chat, name="assistant-chat"),

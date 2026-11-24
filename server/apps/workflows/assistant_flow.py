@@ -15,7 +15,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
-from apps.roster.models import Membership
+from apps.roster.models import ClassRole, Membership
 from apps.roster.permissions import can_publish, managed_class_ids
 from apps.workflows.notice_templates import (
     TEMPLATES,
@@ -279,6 +279,84 @@ def _needs(draft: AssistantDraft, field: str) -> bool:
     return draft.template in TEMPLATES and field in {f.key for f in TEMPLATES[draft.template].fields}
 
 
+NO_TEACHER_MESSAGE = "本班还没有老师，请联系管理员"
+ON_BEHALF_QUESTION = "代哪位老师发布？"
+ON_BEHALF_RETRY_MESSAGE = "没有找到这位老师，请点下面的选项选择本班老师"
+
+
+def _display_name(user) -> str:
+    return (user.get_full_name() or user.username).strip()
+
+
+def _is_monitor(user, classroom) -> bool:
+    """学委身份：非管理员且在本班持有 monitor 角色（同班一人一角色）。"""
+    if user.is_superuser:
+        return False
+    return ClassRole.objects.filter(
+        classroom=classroom, web_user=user, role=ClassRole.ROLE_MONITOR
+    ).exists()
+
+
+def _class_teachers(classroom) -> list:
+    """本班老师用户列表（ClassRole role=teacher）。"""
+    return [
+        role.web_user
+        for role in ClassRole.objects.filter(
+            classroom=classroom, role=ClassRole.ROLE_TEACHER
+        ).select_related("web_user")
+    ]
+
+
+def _teacher_by_name(classroom, name: str):
+    """按姓名找本班老师；找不到返回 None（校验代发对象防伪造）。"""
+    matched = ClassRole.objects.filter(
+        classroom=classroom, role=ClassRole.ROLE_TEACHER
+    ).select_related("web_user")
+    for role in matched:
+        if _display_name(role.web_user) == name.strip():
+            return role.web_user
+    return None
+
+
+def _teacher_by_pk(classroom, pk: str):
+    try:
+        return ClassRole.objects.select_related("web_user").get(
+            classroom=classroom, role=ClassRole.ROLE_TEACHER, web_user_id=pk
+        ).web_user
+    except (ClassRole.DoesNotExist, ValueError, TypeError):
+        return None
+
+
+def _ensure_on_behalf(draft: AssistantDraft, slots: dict) -> bool:
+    """学委代发前置：确定代哪位老师；返回是否可以继续收集字段。
+
+    老师/管理员直接放行；学委则按本班老师人数自动选中、追问或禁止。
+    """
+    if not _is_monitor(draft.user, draft.classroom):
+        return True
+    if slots.get("on_behalf_of"):
+        return True
+    teachers = _class_teachers(draft.classroom)
+    if not teachers:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, NO_TEACHER_MESSAGE)
+        return False
+    if len(teachers) == 1:
+        slots["on_behalf_of"] = str(teachers[0].pk)
+        draft.slots = slots
+        draft.save(update_fields=["slots", "updated_at"])
+        return True
+    _asking_turn(draft, _ON_BEHALF_FIELD)
+    return False
+
+
+class _OnBehalfField:
+    key = "on_behalf_of"
+    question = ON_BEHALF_QUESTION
+
+
+_ON_BEHALF_FIELD = _OnBehalfField()
+
+
 def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None,
          kind: str = "") -> AssistantTurn:
     """记一条对话消息；带快捷选项的消息默认 kind=ask，页面据此显示按钮。"""
@@ -295,6 +373,8 @@ def _asking_turn(draft: AssistantDraft, field) -> None:
         choices = [label for label, _ in due_at_choices(timezone.now(), draft.classroom.timezone)]
     elif field.key == "remind_before":
         choices = list(REMIND_CHOICES)
+    elif field.key == "on_behalf_of":
+        choices = [_display_name(t) for t in _class_teachers(draft.classroom)]
     draft.asking = field.key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.save(update_fields=["asking", "status", "updated_at"])
@@ -410,7 +490,21 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
     asking = draft.asking
 
     if asking:
-        if asking == "due_at":
+        if asking == "on_behalf_of":
+            teacher = _teacher_by_name(draft.classroom, text)
+            if teacher is None:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, ON_BEHALF_RETRY_MESSAGE,
+                     [_display_name(t) for t in _class_teachers(draft.classroom)])
+                return draft
+            slots["on_behalf_of"] = str(teacher.pk)
+            draft.slots = slots
+            draft.asking = ""
+            draft.save(update_fields=["slots", "asking", "updated_at"])
+            _say(draft, AssistantTurn.ROLE_ASSISTANT,
+                 f"好的，将代{_display_name(teacher)}发布。")
+            _advance(draft, now)
+            return draft
+        elif asking == "due_at":
             if parsed_when is None:
                 _say(draft, AssistantTurn.ROLE_ASSISTANT, TIME_RETRY_MESSAGE,
                      [label for label, _ in due_at_choices(now, tz)])
@@ -528,6 +622,13 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             remind = int(remind) or None
         details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
 
+        on_behalf = None
+        teacher_pk = slots.get("on_behalf_of")
+        if teacher_pk:
+            on_behalf = _teacher_by_pk(locked.classroom, teacher_pk)
+            if on_behalf is None:
+                raise FlowError("INVALID_ON_BEHALF", "代发的老师不属于本班，请重新选择")
+
         notice = publish_notice(
             classroom=locked.classroom,
             author=user,
@@ -541,6 +642,7 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             ),
             template=locked.template,
             details=details,
+            on_behalf_of=on_behalf,
         )
         ChatMessage.objects.create(
             classroom=locked.classroom,
@@ -575,7 +677,13 @@ def _dm_count(notice) -> int:
 
 
 def _advance(draft: AssistantDraft, now: datetime) -> None:
-    """都齐了就进入确认并给卡片；否则追问下一个缺少的必填项。"""
+    """都齐了就进入确认并给卡片；否则追问下一个缺少的必填项。
+
+    学委代发：先确定代哪位老师（自动选中/追问/本班无老师禁止），
+    再进入模板字段收集（5B REQ-A-02）。
+    """
+    if not _ensure_on_behalf(draft, dict(draft.slots)):
+        return
     field = next_missing(draft.template, draft.slots)
     if field is not None:
         _asking_turn(draft, field)
@@ -626,6 +734,11 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     classroom = draft.classroom
     audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
     lines = [f"班级：{classroom.name}", f"对象：全班 {audience_count} 人", f"事项：{slots['title']}"]
+    teacher_pk = slots.get("on_behalf_of")
+    if teacher_pk:
+        teacher = _teacher_by_pk(classroom, teacher_pk)
+        if teacher is not None:
+            lines.insert(1, f"发布身份：{_display_name(draft.user)}代{_display_name(teacher)}")
     due = _load_due(slots)
     if due is not None:
         local = _local(due, classroom.timezone)

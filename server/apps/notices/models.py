@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 from apps.roster.models import Classroom, Student
@@ -22,6 +23,15 @@ class Notice(models.Model):
     template = models.CharField(max_length=16, default="other")
     current_revision = models.IntegerField(default=0)
     created_by = models.CharField(max_length=128, blank=True)
+    published_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="notices_published", verbose_name="发布人",
+    )
+    on_behalf_of = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="notices_on_behalf", verbose_name="代哪位老师发布",
+    )
+    teacher_seen_at = models.DateTimeField(null=True, blank=True, verbose_name="被代发老师知晓时间")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

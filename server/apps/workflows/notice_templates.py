@@ -221,6 +221,10 @@ def due_at_choices(now: datetime, tz_name: str) -> list[tuple[str, datetime]]:
         if day == today + timedelta(days=2):
             return "后天 18:00"
         if day == friday and special_friday:
+            # D-18：周六/周日算出的 friday 实际是下周五，选项文字写
+            # “下周五”，保证 parse_when 能解析回这个选项自身的时间。
+            if friday.isocalendar()[:2] != today.isocalendar()[:2]:
+                return "下周五 18:00"
             return "本周五 18:00"
         return f"周{WEEKDAY_CN[day.weekday()]} 18:00"
 

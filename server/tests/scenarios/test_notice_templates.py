@@ -121,6 +121,32 @@ def test_due_at_choices_friday_same_as_tomorrow_extends():
         assert value > now
 
 
+@pytest.mark.parametrize("now", [
+    datetime(2026, 11, day, hour, minute, tzinfo=ZoneInfo("Asia/Shanghai"))
+    for day in range(23, 30)  # 2026-11-23 周一 ~ 11-29 周日
+    for hour, minute in ((9, 0), (17, 59), (18, 0), (20, 0))
+])
+def test_due_at_choices_labels_parse_back(now):
+    """D-18：每个快捷选项的文字都能解析回选项自身的时间，且晚于当前时间。"""
+    from apps.workflows.assistant_flow import parse_when
+
+    for label, value in due_at_choices(now, "Asia/Shanghai"):
+        parsed = parse_when(label, now, "Asia/Shanghai")
+        assert parsed == value, f"{label} 应解析回 {value}，实际得到 {parsed}"
+        assert value > now, f"{label} 的时间必须晚于当前时间"
+
+
+@pytest.mark.parametrize("now", [
+    datetime(2026, 11, 28, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai")),  # 周六
+    datetime(2026, 11, 29, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai")),  # 周日
+])
+def test_weekend_friday_label_is_next_friday(now):
+    """D-18：周六/周日的周五选项写“下周五 18:00”，不再写“本周五 18:00”。"""
+    labels = [label for label, _ in due_at_choices(now, "Asia/Shanghai")]
+    assert "下周五 18:00" in labels
+    assert "本周五 18:00" not in labels
+
+
 def test_guess_template_keywords():
     cases = {
         "明天交作业": "homework",

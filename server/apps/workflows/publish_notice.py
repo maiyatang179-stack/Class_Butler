@@ -31,13 +31,15 @@ class PublishItem:
 
 def publish_notice(*, classroom: Classroom, author, item: PublishItem,
                    template: str = "other", details: dict | None = None,
-                   on_behalf_of=None) -> Notice:
+                   on_behalf_of=None, notice_team_plan=None) -> Notice:
     """网站发布入口：author 为登录用户，按用户×班级双重校验授权。
 
     template 与 details 来自助手对话窗口：模板类型与地点、材料、链接等
     明细一并写入通知与快照，供私聊文案和群聊卡片展示。
     on_behalf_of 为学委代发场景中被代发的老师（5B）：published_by 记
     实际发布人，on_behalf_of 记代哪位老师，旧调用不传均为空。
+    notice_team_plan 为这条通知关联的组队方案（6B）：临时组队方案或
+    长期小组方案，写入 Notice.team_plan，供学生选组与老师补齐使用。
     """
     with transaction.atomic():
         classroom = Classroom.objects.select_for_update().get(pk=classroom.pk)
@@ -87,6 +89,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
             created_by=author.username,
             published_by=author,
             on_behalf_of=on_behalf_of,
+            team_plan=notice_team_plan,
         )
         remind_at = None
         if item.remind_before_minutes:
@@ -103,6 +106,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
             remind_at=remind_at,
             details=details,
             team_plan=team_plan if item.audience_type == "group" else None,
+            audience_label=item.audience_label,
             audience_snapshot=[
                 {"student_id": str(m.student_id), "student_no": m.student.student_no,
                  "group_key": team_names.get(m.pk, "")}

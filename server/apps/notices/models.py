@@ -55,6 +55,8 @@ class NoticeRevision(models.Model):
 
     team_plan = models.ForeignKey("roster.TeamPlan", null=True, blank=True, on_delete=models.PROTECT,
                                   verbose_name="发布时的小组方案")
+    audience_label = models.CharField(max_length=64, blank=True, default="",
+                                      verbose_name="发送对象（发全班为空、发小组为组名）")
     audience_snapshot = models.JSONField(default=list)
     details = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

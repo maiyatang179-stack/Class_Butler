@@ -21,6 +21,7 @@ from apps.notices.models import Notice, NoticeRevision
 from apps.roster.models import ClassRole, Classroom, Membership, Team, TeamMember
 from apps.roster.permissions import can_publish, is_monitor, managed_class_ids
 from apps.roster.selectors import active_class_plan, class_teachers, unassigned_members
+from apps.roster.teams import create_temp_plan, random_fill
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
@@ -369,6 +370,65 @@ def _audience_choices(draft: AssistantDraft) -> list:
     return ["全班"] + [team.name for team in Team.objects.filter(plan=plan).order_by("sort", "pk")]
 
 
+TEAM_SETUP_QUESTION = "要组队吗？"
+TEAM_MODE_QUESTION = "怎么分组？"
+TEAM_SIZE_QUESTION = "每组几人？"
+TEAM_DEADLINE_QUESTION = "组队截止时间？"
+TEAM_SETUP_RETRY_MESSAGE = "请点下面的选项选择是否组队"
+TEAM_MODE_RETRY_MESSAGE = "请点下面的选项选择分组方式"
+TEAM_SIZE_RETRY_MESSAGE = "每组人数请写 2 至 10 人，或点下面的选项"
+TEAM_DEADLINE_RETRY_MESSAGE = "组队截止时间要早于通知的截止时间，请重新选择"
+TEAM_MODE_CHOICES = ("学生自选", "系统随机")
+TEAM_SIZE_CHOICES = ("2 人", "3 人", "4 人", "5 人")
+_TEAM_SIZE_RE = re.compile(r"^(\d{1,2})\s*人?$")
+
+
+def can_change_team_setup(draft: AssistantDraft) -> bool:
+    """确认卡片能否设置组队（6B REQ-E-01）：各模板都有，只看是否待确认。
+
+    只读判定，供视图 _page/_editable_field 与 edit_field 三处共用，
+    保证“显示按钮”与“允许修改”判定同源。
+    """
+    return draft.status == AssistantDraft.STATUS_CONFIRMING
+
+
+def _team_setup_choices(draft: AssistantDraft) -> list:
+    """组队选项：不组队（默认）+ 临时组队；本班有 active 长期方案才有“用长期小组”。"""
+    choices = ["不组队"]
+    if active_class_plan(draft.classroom) is not None:
+        choices.append("用长期小组")
+    choices.append("临时组队")
+    return choices
+
+
+def _parse_team_size(text: str) -> int | None:
+    """解析“4 人 / 4人 / 4”，范围 2～10；越界或解析不出返回 None。"""
+    match = _TEAM_SIZE_RE.match(text.strip())
+    if not match:
+        return None
+    size = int(match.group(1))
+    return size if 2 <= size <= 10 else None
+
+
+def _team_setup_line(slots: dict, classroom) -> str:
+    """确认卡片的组队行（6B REQ-E-04）；不组队返回空串。"""
+    setup = slots.get("team_setup") or "none"
+    if setup == "none":
+        return ""
+    if setup == "long_term":
+        plan = active_class_plan(classroom)
+        if plan is None:
+            return ""
+        return f"组队：用长期小组「{plan.title}」"
+    mode_text = "学生自选" if slots.get("team_mode") == "self" else "系统随机"
+    line = f"组队：临时组队，{mode_text}，每组 {slots.get('team_size')} 人"
+    raw_deadline = slots.get("team_deadline")
+    if raw_deadline:
+        local = _local(datetime.fromisoformat(raw_deadline), classroom.timezone)
+        line += f"，{local.month}月{local.day}日 {local.hour:02d}:{local.minute:02d} 前选好"
+    return line
+
+
 def _ensure_on_behalf(draft: AssistantDraft, slots: dict) -> bool:
     """学委代发前置：确定代哪位老师；返回是否可以继续收集字段。
 
@@ -407,6 +467,38 @@ class _AudienceField:
 _AUDIENCE_FIELD = _AudienceField()
 
 
+class _TeamSetupField:
+    key = "team_setup"
+    question = TEAM_SETUP_QUESTION
+
+
+_TEAM_SETUP_FIELD = _TeamSetupField()
+
+
+class _TeamModeField:
+    key = "team_mode"
+    question = TEAM_MODE_QUESTION
+
+
+_TEAM_MODE_FIELD = _TeamModeField()
+
+
+class _TeamSizeField:
+    key = "team_size"
+    question = TEAM_SIZE_QUESTION
+
+
+_TEAM_SIZE_FIELD = _TeamSizeField()
+
+
+class _TeamDeadlineField:
+    key = "team_deadline"
+    question = TEAM_DEADLINE_QUESTION
+
+
+_TEAM_DEADLINE_FIELD = _TeamDeadlineField()
+
+
 def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None,
          kind: str = "") -> AssistantTurn:
     """记一条对话消息；带快捷选项的消息默认 kind=ask，页面据此显示按钮。"""
@@ -428,6 +520,14 @@ def _asking_turn(draft: AssistantDraft, field) -> None:
         choices = [_teacher_choice_label(t, teachers) for t in teachers]
     elif field.key == "audience":
         choices = _audience_choices(draft)
+    elif field.key == "team_setup":
+        choices = _team_setup_choices(draft)
+    elif field.key == "team_mode":
+        choices = list(TEAM_MODE_CHOICES)
+    elif field.key == "team_size":
+        choices = list(TEAM_SIZE_CHOICES)
+    elif field.key == "team_deadline":
+        choices = [label for label, _ in due_at_choices(timezone.now(), draft.classroom.timezone)]
     draft.asking = field.key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.save(update_fields=["asking", "status", "updated_at"])
@@ -799,6 +899,87 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
             draft.save(update_fields=["slots", "asking", "updated_at"])
             _advance(draft, now)
             return draft
+        elif asking == "team_setup":
+            # 6B REQ-E-01：组队三选项；选临时组队继续追问方式→每组几人→（自选）截止时间
+            if text == "不组队":
+                slots["team_setup"] = "none"
+                for key in ("team_mode", "team_size", "team_deadline"):
+                    slots.pop(key, None)
+                draft.slots = slots
+                draft.asking = ""
+                draft.save(update_fields=["slots", "asking", "updated_at"])
+                _advance(draft, now)
+                return draft
+            if text == "用长期小组":
+                if active_class_plan(draft.classroom) is None:
+                    _say(draft, AssistantTurn.ROLE_ASSISTANT, TEAM_SETUP_RETRY_MESSAGE,
+                         _team_setup_choices(draft))
+                    return draft
+                slots["team_setup"] = "long_term"
+                draft.slots = slots
+                draft.asking = ""
+                draft.save(update_fields=["slots", "asking", "updated_at"])
+                _advance(draft, now)
+                return draft
+            if text == "临时组队":
+                slots["team_setup"] = "temp"
+                draft.slots = slots
+                draft.save(update_fields=["slots", "updated_at"])
+                _asking_turn(draft, _TEAM_MODE_FIELD)
+                return draft
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, TEAM_SETUP_RETRY_MESSAGE,
+                 _team_setup_choices(draft))
+            return draft
+        elif asking == "team_mode":
+            if text == "学生自选":
+                slots["team_mode"] = "self"
+            elif text == "系统随机":
+                slots["team_mode"] = "random"
+            else:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, TEAM_MODE_RETRY_MESSAGE,
+                     list(TEAM_MODE_CHOICES))
+                return draft
+            draft.slots = slots
+            draft.save(update_fields=["slots", "updated_at"])
+            _asking_turn(draft, _TEAM_SIZE_FIELD)
+            return draft
+        elif asking == "team_size":
+            size = _parse_team_size(text)
+            if size is None:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, TEAM_SIZE_RETRY_MESSAGE,
+                     list(TEAM_SIZE_CHOICES))
+                return draft
+            slots["team_size"] = size
+            draft.slots = slots
+            draft.save(update_fields=["slots", "updated_at"])
+            if slots.get("team_mode") == "self":
+                _asking_turn(draft, _TEAM_DEADLINE_FIELD)
+            else:
+                draft.asking = ""
+                draft.save(update_fields=["asking", "updated_at"])
+                _advance(draft, now)
+            return draft
+        elif asking == "team_deadline":
+            parsed_deadline, _date_only = parse_when_detail(text, now, tz)
+            deadline_choices = [label for label, _ in due_at_choices(now, tz)]
+            if parsed_deadline is None:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, TIME_RETRY_MESSAGE, deadline_choices)
+                return draft
+            if parsed_deadline <= now:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, PAST_TIME_MESSAGE, deadline_choices)
+                return draft
+            # REQ-E-03：组队截止时间必须早于通知的截止 / 开始时间
+            due = _load_due(slots)
+            if due is not None and parsed_deadline >= due:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, TEAM_DEADLINE_RETRY_MESSAGE,
+                     deadline_choices)
+                return draft
+            slots["team_deadline"] = _iso(parsed_deadline)
+            draft.slots = slots
+            draft.asking = ""
+            draft.save(update_fields=["slots", "asking", "updated_at"])
+            _advance(draft, now)
+            return draft
         elif asking == "due_at":
             if parsed_when is None:
                 _say(draft, AssistantTurn.ROLE_ASSISTANT, TIME_RETRY_MESSAGE,
@@ -889,6 +1070,11 @@ def edit_field(draft: AssistantDraft, field: str, now: datetime | None = None) -
             raise FlowError("UNKNOWN_FIELD", "当前不能修改发送对象")
         _asking_turn(draft, _AUDIENCE_FIELD)
         return draft
+    if field == "team_setup":
+        if not can_change_team_setup(draft):
+            raise FlowError("UNKNOWN_FIELD", "当前不能设置组队")
+        _asking_turn(draft, _TEAM_SETUP_FIELD)
+        return draft
     try:
         spec = field_of(draft.template, field)
     except KeyError:
@@ -905,6 +1091,7 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
     """
     now = now or timezone.now()
     stale_audience = False
+    stale_team = False
     with transaction.atomic():
         locked = AssistantDraft.objects.select_for_update().get(pk=draft.pk)
         if locked.status == AssistantDraft.STATUS_PUBLISHED:
@@ -942,26 +1129,6 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             remind = int(remind) or None
         details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
 
-        # D-6：查重前先锁班级（锁顺序与 publish_notice 一致：先草稿后班级），
-        # 防止两个人同时确认各发一条相同通知。
-        Classroom.objects.select_for_update().get(pk=locked.classroom_id)
-        # REQ-B-02：confirm 时复检重复——卡片没提示过的新重复拦下，重新出带提示的卡片
-        duplicate = _find_duplicate(locked.classroom, slots["title"], due)
-        if duplicate is not None and slots.get("dup_warned") != duplicate.short_code:
-            _say(locked, AssistantTurn.ROLE_ASSISTANT,
-                 "确认前发现已有相同通知，请核对后再决定。",
-                 kind=AssistantTurn.KIND_REPLY)
-            _say(locked, AssistantTurn.ROLE_ASSISTANT,
-                 confirmation_card(locked, now), kind=AssistantTurn.KIND_CARD)
-            return None
-
-        on_behalf = None
-        teacher_pk = slots.get("on_behalf_of")
-        if teacher_pk:
-            on_behalf = _teacher_by_pk(locked.classroom, teacher_pk)
-            if on_behalf is None:
-                raise FlowError("INVALID_ON_BEHALF", "代发的老师不属于本班，请重新选择")
-
         # 6A REQ-C-02：发布前复验小组名确实存在于当前方案（防伪造）。
         # 方案在卡片生成后被结束等情形：不发布，退回追问对象（REQ-C-06）；
         # FlowError 在事务提交后抛出，保证退回追问的改动先落库。
@@ -985,7 +1152,54 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
                 audience_type = "group"
                 audience_label = audience
 
-        if not stale_audience:
+        # D-6：查重前先锁班级（锁顺序与 publish_notice 一致：先草稿后班级），
+        # 防止两个人同时确认各发一条相同通知。
+        Classroom.objects.select_for_update().get(pk=locked.classroom_id)
+        # REQ-B-02：confirm 时复检重复——卡片没提示过的新重复拦下，重新出带提示的
+        # 卡片；E-8：查重同时比较发送对象（audience_label），不同小组不误报。
+        duplicate = _find_duplicate(locked.classroom, slots["title"], due, audience_label)
+        if duplicate is not None and slots.get("dup_warned") != duplicate.short_code:
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 "确认前发现已有相同通知，请核对后再决定。",
+                 kind=AssistantTurn.KIND_REPLY)
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 confirmation_card(locked, now), kind=AssistantTurn.KIND_CARD)
+            return None
+
+        on_behalf = None
+        teacher_pk = slots.get("on_behalf_of")
+        if teacher_pk:
+            on_behalf = _teacher_by_pk(locked.classroom, teacher_pk)
+            if on_behalf is None:
+                raise FlowError("INVALID_ON_BEHALF", "代发的老师不属于本班，请重新选择")
+
+        # 6B REQ-E-05：confirm 的同一事务里创建临时方案并写到 Notice.team_plan；
+        # 系统随机模式当场补齐。用长期小组时指向当前 active 长期方案，
+        # 方案在卡片生成后被结束则退回追问组队设置（FlowError 在事务提交后抛出）。
+        notice_team_plan = None
+        setup = slots.get("team_setup") or "none"
+        if setup == "long_term":
+            notice_team_plan = active_class_plan(locked.classroom)
+            if notice_team_plan is None:
+                slots.pop("team_setup", None)
+                locked.slots = slots
+                locked.save(update_fields=["slots", "updated_at"])
+                _asking_turn(locked, _TEAM_SETUP_FIELD)
+                stale_team = True
+        elif setup == "temp":
+            team_deadline = (
+                datetime.fromisoformat(slots["team_deadline"])
+                if slots.get("team_deadline")
+                else None
+            )
+            notice_team_plan = create_temp_plan(
+                locked.classroom, slots["title"], int(slots["team_size"]),
+                slots["team_mode"], team_deadline,
+            )
+            if slots["team_mode"] == "random":
+                random_fill(notice_team_plan)
+
+        if not stale_audience and not stale_team:
             try:
                 notice = publish_notice(
                     classroom=locked.classroom,
@@ -1001,6 +1215,7 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
                     template=locked.template,
                     details=details,
                     on_behalf_of=on_behalf,
+                    notice_team_plan=notice_team_plan,
                 )
             except PublishError as exc:
                 # REQ-B-03（原审查 B6）：发布失败转成对话内提示，不 500
@@ -1032,6 +1247,8 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             return ConfirmResult(notice, sent)
     if stale_audience:
         raise FlowError("INVALID_AUDIENCE", "这个小组已经不存在，请重新选择对象")
+    if stale_team:
+        raise FlowError("STALE_TEAM_PLAN", "这个长期小组已经不存在，请重新设置组队")
     return None
 
 
@@ -1155,7 +1372,12 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
             lines.append(f"提醒：{remind_text(effective, draft.template)}{suffix}")
     elif remind is not None:
         lines.append(f"提醒：{remind_text(int(remind), draft.template)}")
-    duplicate = _find_duplicate(classroom, slots["title"], due)
+    team_line = _team_setup_line(slots, classroom)
+    if team_line:
+        lines.append(team_line)
+    audience_name = slots.get("audience")
+    audience_label = audience_name if audience_name and audience_name != "class" else ""
+    duplicate = _find_duplicate(classroom, slots["title"], due, audience_label)
     warned = duplicate.short_code if duplicate is not None else ""
     if draft.slots.get("dup_warned") != warned:
         draft.slots = dict(draft.slots, dup_warned=warned)
@@ -1170,10 +1392,11 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     return "\n".join(lines)
 
 
-def _find_duplicate(classroom, title: str, due):
-    """查同班 active 通知里当前版本标题与截止时间均相同的（5B REQ-B-01）。
+def _find_duplicate(classroom, title: str, due, audience_label: str = ""):
+    """查同班 active 通知里当前版本标题、截止时间与发送对象均相同的（5B REQ-B-01）。
 
     D-5：一条 JOIN 查询直接定位，返回最新的重复 Notice，没有返回 None。
+    E-8：audience_label 也相同才算重复——给不同小组发同名同时间的通知不误报。
     """
     if due is None:
         return None
@@ -1184,6 +1407,7 @@ def _find_duplicate(classroom, title: str, due):
             revision=F("notice__current_revision"),
             title=title,
             due_at=due,
+            audience_label=audience_label,
         )
         .select_related("notice")
         .order_by("-notice__created_at")

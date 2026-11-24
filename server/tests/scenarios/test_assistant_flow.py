@@ -713,3 +713,153 @@ def test_confirm_rejects_team_after_plan_closed(two_classes, frozen_now):
     assert draft.asking == "audience"
     assert draft.slots.get("audience") is None
     assert _last_choices(draft) == ["全班"], "方案结束后退回追问只剩全班可选"
+
+def _confirming_other_draft(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "小组讨论", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    return draft
+
+
+def test_team_setup_no_team_option(two_classes, frozen_now):
+    """6B：不组队是默认，卡片无组队行，Notice.team_plan 为空。"""
+    from apps.notices.models import Notice
+
+    draft = _confirming_other_draft(two_classes, frozen_now)
+    draft = edit_field(draft, "team_setup", frozen_now)
+    assert draft.asking == "team_setup"
+    assert _last_choices(draft) == ["不组队", "临时组队"], "没有长期方案时不出现“用长期小组”"
+    draft = handle_text(draft, "不组队", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert "组队：" not in _last_assistant_text(draft)
+    confirm(draft, two_classes.user_a, now=frozen_now)
+    notice = Notice.objects.get()
+    assert notice.team_plan_id is None
+
+
+def test_team_setup_use_long_term_plan(two_classes, frozen_now):
+    """6B：用长期小组——选项出现、卡片显示方案名、Notice.team_plan 指向长期方案。"""
+    from apps.notices.models import Notice
+
+    plan = _team_setup(two_classes.class_a, "fixed", [("第一组", ["S001"])])
+    draft = _confirming_other_draft(two_classes, frozen_now)
+    draft = edit_field(draft, "team_setup", frozen_now)
+    assert _last_choices(draft) == ["不组队", "用长期小组", "临时组队"]
+    draft = handle_text(draft, "用长期小组", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert "组队：用长期小组「长期小组」" in _last_assistant_text(draft)
+    confirm(draft, two_classes.user_a, now=frozen_now)
+    notice = Notice.objects.get()
+    assert notice.team_plan_id == plan.pk
+
+
+def test_temp_team_question_order_and_card_line(two_classes, frozen_now):
+    """6B：临时组队依次追问方式→每组几人→（自选）截止时间；卡片显示组队行。"""
+    draft = _confirming_other_draft(two_classes, frozen_now)
+    draft = edit_field(draft, "team_setup", frozen_now)
+    draft = handle_text(draft, "临时组队", frozen_now)
+    assert draft.asking == "team_mode"
+    assert _last_choices(draft) == ["学生自选", "系统随机"]
+
+    draft = handle_text(draft, "学生自选", frozen_now)
+    assert draft.asking == "team_size"
+    assert _last_choices(draft) == ["2 人", "3 人", "4 人", "5 人"]
+
+    draft = handle_text(draft, "4 人", frozen_now)
+    assert draft.asking == "team_deadline", "学生自选要问组队截止时间"
+
+    draft = handle_text(draft, "11月25日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = _last_assistant_text(draft)
+    assert "组队：临时组队，学生自选，每组 4 人，11月25日 18:00 前选好" in card
+
+
+def test_temp_team_random_skips_deadline(two_classes, frozen_now):
+    """6B：系统随机不问组队截止时间，发布后当场补齐、人人都有组。"""
+    from apps.roster.models import Membership, TeamMember
+
+    draft = _confirming_other_draft(two_classes, frozen_now)
+    draft = edit_field(draft, "team_setup", frozen_now)
+    draft = handle_text(draft, "临时组队", frozen_now)
+    draft = handle_text(draft, "系统随机", frozen_now)
+    draft = handle_text(draft, "4 人", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING, "系统随机不问截止时间"
+    assert "组队：临时组队，系统随机，每组 4 人" in _last_assistant_text(draft)
+    assert "前选好" not in _last_assistant_text(draft)
+
+    confirm(draft, two_classes.user_a, now=frozen_now)
+    draft.refresh_from_db()
+    notice = draft.notice
+    plan = notice.team_plan
+    assert plan.scope == "notice"
+    assert (plan.mode, plan.team_size) == ("random", 4)
+    assert plan.title == "小组讨论", "临时方案 title 用通知的事项"
+    member_count = Membership.objects.filter(classroom=two_classes.class_a, active=True).count()
+    assert TeamMember.objects.filter(plan=plan).count() == member_count, "发布后人人都有组"
+    counts = [TeamMember.objects.filter(team=t).count() for t in plan.team_set.all()]
+    assert max(counts) - min(counts) <= 1
+
+
+def test_temp_team_deadline_must_be_before_notice_due(two_classes, frozen_now):
+    """6B REQ-E-03：组队截止时间不早于通知截止时间时被拒绝并重新追问。"""
+    draft = _confirming_other_draft(two_classes, frozen_now)
+    draft = edit_field(draft, "team_setup", frozen_now)
+    draft = handle_text(draft, "临时组队", frozen_now)
+    draft = handle_text(draft, "学生自选", frozen_now)
+    draft = handle_text(draft, "4 人", frozen_now)
+    assert draft.asking == "team_deadline"
+
+    draft = handle_text(draft, "11月27日 18:00", frozen_now)
+    assert draft.asking == "team_deadline", "晚于通知截止（11月26日）应重新追问"
+    assert "组队截止时间要早于通知的截止时间" in _last_assistant_text(draft)
+    assert draft.slots.get("team_deadline") is None
+
+    draft = handle_text(draft, "11月25日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["team_deadline"].startswith("2026-11-25")
+
+
+def test_temp_team_size_accepts_text_between_2_and_10(two_classes, frozen_now):
+    """6B：每组几人也接受“N人”文字，范围 2～10，超范围重新追问。"""
+    draft = _confirming_other_draft(two_classes, frozen_now)
+    draft = edit_field(draft, "team_setup", frozen_now)
+    draft = handle_text(draft, "临时组队", frozen_now)
+    draft = handle_text(draft, "系统随机", frozen_now)
+    draft = handle_text(draft, "6人", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING, "“6人”应被接受"
+    assert draft.slots["team_size"] == 6
+
+    draft = edit_field(draft, "team_setup", frozen_now)
+    draft = handle_text(draft, "临时组队", frozen_now)
+    draft = handle_text(draft, "系统随机", frozen_now)
+    draft = handle_text(draft, "11 人", frozen_now)
+    assert draft.asking == "team_size", "超过 10 应重新追问"
+    assert "每组人数请写 2 至 10 人" in _last_assistant_text(draft)
+
+
+def test_duplicate_check_compares_audience(two_classes, frozen_now):
+    """6B E-8：给不同小组发同名同时间的通知不误报重复；同组重复仍要报。"""
+    from apps.notices.models import Notice
+
+    _team_setup(two_classes.class_a, "fixed", [("第一组", ["S001"]), ("第二组", ["S002"])])
+
+    first = _confirming_draft_with_audience(two_classes, frozen_now, "第一组")
+    confirm(first, two_classes.user_a, now=frozen_now)
+    assert Notice.objects.count() == 1
+
+    second = _confirming_draft_with_audience(two_classes, frozen_now, "第二组")
+    card = _last_assistant_text(second)
+    assert "已有相同通知" not in card, "E-8：第二组与第一组对象不同，不应误报重复"
+    confirm(second, two_classes.user_a, now=frozen_now)
+    assert Notice.objects.count() == 2, "第二组应正常发布"
+
+    third = _confirming_draft_with_audience(two_classes, frozen_now, "第一组")
+    card = _last_assistant_text(third)
+    assert "已有相同通知" in card, "同组同名同时间的通知仍应报重复"
+    assert third.slots.get("dup_warned"), "卡片生成时已记录重复短码"
+
+    classwide = _confirming_draft_with_audience(two_classes, frozen_now, "全班")
+    card = _last_assistant_text(classwide)
+    assert "已有相同通知" not in card, "发全班与发小组对象不同，不应误报重复"

@@ -133,7 +133,14 @@ def test_class_switch_rejects_foreign_class(two_classes, client):
     ).exists(), "不得切换到不属于自己的班"
 
 
-def test_choice_post_uses_quick_option(two_classes, client):
+def test_choice_post_uses_quick_option(two_classes, client, monkeypatch):
+    """固定 now（D-14：时间相关测试不依赖当前时钟）。"""
+    from datetime import UTC, datetime
+
+    import django.utils.timezone as djtz
+
+    now = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)  # 北京 17:00，今天 18:00 未过
+    monkeypatch.setattr(djtz, "now", lambda: now)
     client.force_login(two_classes.user_a)
     client.post(reverse("assistant-chat"), {
         "action": "template", "key": "other", "request_id": "77777777-7777-7777-7777-777777777777",

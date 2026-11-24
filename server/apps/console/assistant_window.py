@@ -25,6 +25,7 @@ from apps.workflows.assistant_flow import (
     ensure_card,
     handle_text,
     post_reply,
+    prefetch_ai,
     start_or_resume,
 )
 from apps.workflows.notice_templates import TEMPLATES, field_of, template_buttons
@@ -75,6 +76,11 @@ def _post(request):
     invalid = _validate_params(request)
     if invalid is not None:
         return invalid
+    # D-7：AI 预取在写事务之外执行，避免模型请求期间锁库
+    action = request.POST.get("action", "")
+    ai_items = None
+    if action == "text":
+        ai_items = prefetch_ai(request.user, request.POST.get("text", "").strip())
     with transaction.atomic():
         _entry, created = AssistantRequest.objects.get_or_create(
             user=request.user, request_id=request_id
@@ -83,7 +89,7 @@ def _post(request):
             return redirect("assistant-chat")
         result = None
         try:
-            result = _dispatch(request, request.POST.get("action", ""))
+            result = _dispatch(request, action, ai_items)
         except FlowError as exc:
             _reply_flow_error(request, exc)
         if isinstance(result, HttpResponseBadRequest):
@@ -94,12 +100,12 @@ def _post(request):
     return redirect("assistant-chat")
 
 
-def _dispatch(request, action):
+def _dispatch(request, action, ai_items=None):
     user = request.user
     if action == "template":
         choose_template(start_or_resume(user), request.POST.get("key", ""))
     elif action == "text":
-        handle_text(start_or_resume(user), request.POST.get("text", "").strip())
+        handle_text(start_or_resume(user), request.POST.get("text", "").strip(), ai_items=ai_items)
     elif action == "choice":
         answer_choice(start_or_resume(user), request.POST.get("value", ""))
     elif action == "confirm":

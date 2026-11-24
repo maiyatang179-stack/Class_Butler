@@ -10,6 +10,7 @@ from apps.workflows.assistant_flow import (
     answer_choice,
     confirm,
     handle_text,
+    prefetch_ai,
     start_or_resume,
 )
 
@@ -71,7 +72,7 @@ def test_three_items_confirmed_one_by_one(two_classes, frozen_now, student_user,
     """假模型返回 3 项：逐个确认后发出 3 条通知。"""
     _install_fake(monkeypatch, THREE_ITEMS())
     draft = start_or_resume(two_classes.user_a)
-    draft = handle_text(draft, "交实验报告、交读书笔记、带身份证复印件", frozen_now)
+    draft = handle_text(draft, "交实验报告、交读书笔记、带身份证复印件", frozen_now, ai_items=prefetch_ai(two_classes.user_a, "交实验报告、交读书笔记、带身份证复印件", frozen_now))
 
     assert draft.slots.get("queue_total") == 3
     assert len(draft.queue) == 2, "第 1 项进 slots，其余 2 项进 queue"
@@ -108,7 +109,7 @@ def test_stop_midway_publishes_only_first(two_classes, frozen_now, student_user,
     """中途选"不用了"：只发第 1 条，不再发。"""
     _install_fake(monkeypatch, THREE_ITEMS())
     draft = start_or_resume(two_classes.user_a)
-    draft = handle_text(draft, "交实验报告、交读书笔记、带身份证复印件", frozen_now)
+    draft = handle_text(draft, "交实验报告、交读书笔记、带身份证复印件", frozen_now, ai_items=prefetch_ai(two_classes.user_a, "交实验报告、交读书笔记、带身份证复印件", frozen_now))
     assert _confirm_current(draft, two_classes.user_a, frozen_now) is not None
 
     draft = answer_choice(draft, "不用了", frozen_now)
@@ -133,7 +134,7 @@ def test_second_item_past_time_asks_due(two_classes, frozen_now, student_user, m
     ]
     _install_fake(monkeypatch, items)
     draft = start_or_resume(two_classes.user_a)
-    draft = handle_text(draft, "交实验报告和交旧照片", frozen_now)
+    draft = handle_text(draft, "交实验报告和交旧照片", frozen_now, ai_items=prefetch_ai(two_classes.user_a, "交实验报告和交旧照片", frozen_now))
     assert _confirm_current(draft, two_classes.user_a, frozen_now) is not None
 
     draft2 = answer_choice(draft, "继续下一项", frozen_now)
@@ -151,7 +152,7 @@ def test_more_than_five_items_capped(two_classes, frozen_now, student_user, monk
     ]
     _install_fake(monkeypatch, items)
     draft = start_or_resume(two_classes.user_a)
-    draft = handle_text(draft, "事项1、事项2、事项3、事项4、事项5、事项6、事项7", frozen_now)
+    draft = handle_text(draft, "事项1、事项2、事项3、事项4、事项5、事项6、事项7", frozen_now, ai_items=prefetch_ai(two_classes.user_a, "事项1、事项2、事项3、事项4、事项5、事项6、事项7", frozen_now))
     assert draft.slots.get("queue_total") == 7
     assert len(draft.queue) == 4, "只保留前 5 项（第 1 项 + queue 4 项）"
     texts = [t.text for t in draft.turns.filter(role="assistant")]

@@ -5,6 +5,7 @@ AssistantTurn；console 入口只调用本模块，不写业务逻辑。字段�
 使用规则（时间表达式、地点短语、关键词猜模板），AI 不参与。
 """
 
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -477,16 +478,26 @@ MAX_QUEUE_ITEMS = 5
 TOO_MANY_ITEMS_MESSAGE = f"一次最多 {MAX_QUEUE_ITEMS} 项，其余请分开发"
 QUEUE_NEXT_CHOICES = ("继续下一项", "不用了")
 
+logger = logging.getLogger(__name__)
 
-def _ai_extract_items(text: str, draft: AssistantDraft, now: datetime) -> list[dict]:
-    """AI 提取一句话通知的全部事项；未配置/出错/校验失败时静默返回 []。
 
-    只在用户输入一句新的通知时由 handle_text 调用（5B REQ-C-01/02），
-    回答追问不调用。每项返回可合并进 slots 的字段字典。
+def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
+    """AI 预取一句话通知的全部事项；未配置/出错/校验失败时返回空列表。
 
-    整体校验失败（如某一项时间已过）时降级为逐项保留：证据子串仍逐项
-    检查，过期时间由合并层判定不采用（REQ-D-06：过期项仍进队列追问）。
+    D-7：只读不写、不发数据库写事务，由视图在 transaction.atomic() 之外
+    调用，结果传给 handle_text；handle_text 及其调用链不再发网络请求。
+    D-8：失败记 logger.warning（班级 id 与异常类型，不记原文），仍静默
+    退回规则提取。
     """
+    now = now or timezone.now()
+    text = text.strip()
+    draft = AssistantDraft.objects.filter(
+        user=user, status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
+    ).select_related("classroom").first()
+    if not text or draft is None or draft.classroom is None:
+        return []
+    if draft.template or draft.asking:
+        return []
     try:
         from apps.interpretation.providers.http_model import get_provider
         from apps.interpretation.schemas import ExtractRequest, validate_result
@@ -501,7 +512,8 @@ def _ai_extract_items(text: str, draft: AssistantDraft, now: datetime) -> list[d
             if raw.intent != "publish" or not raw.items:
                 return []
             result = raw
-    except Exception:
+    except Exception as exc:
+        logger.warning("AI 提取失败 classroom=%s error=%s", draft.classroom_id, type(exc).__name__)
         return []
     if result.intent != "publish" or not result.items:
         return []
@@ -552,17 +564,15 @@ def _merge_one_ai_item(draft: AssistantDraft, slots: dict, ai_item: dict, now: d
     return used
 
 
-def _merge_ai_fields(draft: AssistantDraft, slots: dict, text: str, now: datetime,
+def _merge_ai_fields(draft: AssistantDraft, slots: dict, ai_items: list[dict], now: datetime,
                      is_new_input: bool) -> None:
     """规则字段优先，AI 只补规则没提取到的（REQ-C-03）。
 
-    AI 返回 2 个以上事项时启用队列（REQ-D-01）：第 1 项合并进 slots，
-    其余存进 draft.queue 逐个处理，最多 5 项。
+    ai_items 由视图在事务外用 prefetch_ai 预取（D-7），此处不再发网络
+    请求。AI 返回 2 个以上事项时启用队列（REQ-D-01）：第 1 项合并进
+    slots，其余存进 draft.queue 逐个处理，最多 5 项。
     """
-    if not is_new_input:
-        return
-    ai_items = _ai_extract_items(text, draft, now)
-    if not ai_items:
+    if not is_new_input or not ai_items:
         return
     used = _merge_one_ai_item(draft, slots, ai_items[0], now)
     if len(ai_items) > 1:
@@ -618,11 +628,13 @@ def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDra
     return new_draft
 
 
-def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -> AssistantDraft:
+def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
+                ai_items: list[dict] | None = None) -> AssistantDraft:
     """用户输入文字：先当作当前追问字段的答案，再按规则提取补齐其余缺项。
 
     一句新的通知（未选模板且不在追问中）会先走规则提取，再用 AI 补
-    规则没提取到的字段（5B REQ-C-03）；AI 不可用时静默退回纯规则。
+    规则没提取到的字段（5B REQ-C-03）；AI 结果由视图在事务外用
+    prefetch_ai 预取后经 ai_items 传入（D-7），本函数不发网络请求。
     """
     now = now or timezone.now()
     text = text.strip()
@@ -714,7 +726,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
         slots["location"] = location
     if title_candidate and not slots.get("title"):
         slots["title"] = title_candidate
-    _merge_ai_fields(draft, slots, text, now, is_new_input)
+    _merge_ai_fields(draft, slots, ai_items or [], now, is_new_input)
 
     draft.slots = slots
     draft.asking = asking

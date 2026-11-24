@@ -1,12 +1,22 @@
-"""5B AI 提取：规则优先、AI 补缺、异常兜底、过去时间不采用（一律假模型）。"""
+"""5B AI 提取：规则优先、AI 补缺、异常兜底、过去时间不采用（一律假模型）。
 
+D-7：AI 结果由视图在事务外用 prefetch_ai 预取后传给 handle_text，
+测试模拟视图行为（先 prefetch_ai 再 handle_text）。
+"""
+
+import logging
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from apps.roster.models import Membership, Student
-from apps.workflows.assistant_flow import choose_template, handle_text, start_or_resume
+from apps.workflows.assistant_flow import (
+    choose_template,
+    handle_text,
+    prefetch_ai,
+    start_or_resume,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -32,17 +42,13 @@ def student_user(two_classes, django_user_model):
 class _FakeProvider:
     """假模型：按预设返回 items，供注入 get_provider。"""
 
-    def __init__(self, item):
-        self.item = item
+    def __init__(self, items=None):
+        self.items = items or []
 
     def extract(self, request):
         from apps.interpretation.schemas import ExtractResult
 
-        return ExtractResult(
-            intent="publish" if self.item is not None else "unknown",
-            items=[self.item] if self.item is not None else [],
-            questions=[] if self.item is not None else ["请补充信息"],
-        )
+        return ExtractResult(intent="publish", items=self.items, questions=[])
 
 
 def _fake_item(title="提交实验记录", due="2026-12-01T18:00:00+08:00",
@@ -62,14 +68,21 @@ def _install(monkeypatch, provider):
     )
 
 
+def _feed(user, text, now):
+    """模拟视图行为：事务外预取 AI 结果，再传给 handle_text。"""
+    ai_items = prefetch_ai(user, text, now)
+    return ai_items
+
+
 def test_ai_fills_fields_rules_missed(two_classes, frozen_now, monkeypatch):
     """AI 补出规则没提取到的字段（提交方式、提醒——规则从不提取这两项）。"""
-    _install(monkeypatch, _FakeProvider(_fake_item(
+    _install(monkeypatch, _FakeProvider([_fake_item(
         title="交材料", due="2026-12-01T18:00:00+08:00",
         remind=90, submit_method="学习通提交", evidence="交材料",
-    )))
+    )]))
     draft = start_or_resume(two_classes.user_a)
-    draft = handle_text(draft, "12月1日 18:00 前交材料", frozen_now)
+    ai_items = _feed(two_classes.user_a, "12月1日 18:00 前交材料", frozen_now)
+    draft = handle_text(draft, "12月1日 18:00 前交材料", frozen_now, ai_items=ai_items)
     assert draft.slots.get("title") == "交材料", "规则与 AI 一致时事项照常提取"
     assert draft.slots.get("submit_method") == "学习通提交", "AI 补出规则不提取的提交方式"
     assert draft.slots.get("remind_before") == 90, "AI 补出规则不提取的提醒"
@@ -78,38 +91,77 @@ def test_ai_fills_fields_rules_missed(two_classes, frozen_now, monkeypatch):
 
 def test_rules_win_when_conflict(two_classes, frozen_now, monkeypatch):
     """AI 与规则冲突时以规则为准（规则提取到的时间优先）。"""
-    _install(monkeypatch, _FakeProvider(_fake_item(
+    _install(monkeypatch, _FakeProvider([_fake_item(
         title="交报告", due="2026-12-20T10:00:00+08:00", evidence="交报告",
-    )))
+    )]))
     draft = start_or_resume(two_classes.user_a)
-    # 规则解析出 12月1日 18:00（本地），AI 给的是 12月20日
-    draft = handle_text(draft, "12月1日 18:00 前交报告", frozen_now)
+    text = "12月1日 18:00 前交报告"
+    ai_items = _feed(two_classes.user_a, text, frozen_now)
+    draft = handle_text(draft, text, frozen_now, ai_items=ai_items)
     due = datetime.fromisoformat(draft.slots["due_at"])
     local = due.astimezone(ZoneInfo("Asia/Shanghai"))
     assert (local.month, local.day) == (12, 1), "规则时间优先，AI 的 12月20日不采用"
 
 
-def test_ai_exception_falls_back_to_rules(two_classes, frozen_now, monkeypatch):
-    """AI 抛异常时照常追问，不报错。"""
+def test_ai_exception_returns_empty_and_logs_warning(two_classes, frozen_now, monkeypatch, caplog):
+    """D-8：AI 抛异常时 prefetch_ai 返回空列表，并记一条 warning 日志。"""
     class _Crash:
         def extract(self, request):
             raise RuntimeError("provider crashed")
 
     _install(monkeypatch, _Crash())
     draft = start_or_resume(two_classes.user_a)
-    draft = handle_text(draft, "交实验报告", frozen_now)
+    with caplog.at_level(logging.WARNING, logger="apps.workflows.assistant_flow"):
+        ai_items = prefetch_ai(two_classes.user_a, "交实验报告", frozen_now)
+    assert ai_items == [], "AI 异常时预取返回空列表"
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings, "AI 失败必须记 warning 日志"
+    message = warnings[0].getMessage()
+    assert str(two_classes.class_a.pk) in message, "日志要含班级 id"
+    assert "RuntimeError" in message, "日志要含异常类型"
+    assert "交实验报告" not in message, "日志不得记录原文"
+
+    draft = handle_text(draft, "交实验报告", frozen_now, ai_items=ai_items)
     assert draft.asking == "due_at", "AI 异常时按规则流程照常追问时间"
     assert draft.slots.get("title") == "交实验报告"
     assert not draft.slots.get("ai_used")
 
 
+def test_prefetch_ai_outside_transaction(two_classes, frozen_now, monkeypatch):
+    """D-7：AI 调用不得新开数据库事务（嵌套深度与调用前相同）。
+
+    pytest-django 会把测试包在测试事务里（in_atomic_block 恒为 True），
+    因此用 savepoint 嵌套深度判断：prefetch_ai 及其调用链若使用
+    transaction.atomic()，深度会增加。
+    """
+    from django.db import connection
+
+    seen = {}
+    start_or_resume(two_classes.user_a)
+    depth_before = len(connection.savepoint_ids)
+
+    class _AtomicProbe:
+        def extract(self, request):
+            seen["depth"] = len(connection.savepoint_ids)
+            return _FakeProvider([_fake_item(title="交报告", evidence="交报告")]).extract(request)
+
+    _install(monkeypatch, _AtomicProbe())
+    prefetch_ai(two_classes.user_a, "交报告", frozen_now)
+    assert seen.get("depth") == depth_before, (
+        f"AI 调用不得新开数据库事务：调用前深度 {depth_before}，"
+        f"调用时 {seen.get('depth')}（D-7：AI 请求期间不得占着写事务）"
+    )
+
+
 def test_ai_past_due_not_adopted(two_classes, frozen_now, monkeypatch):
-    """AI 返回过去的时间时不采用（validate_result 会拒绝，走降级）。"""
-    _install(monkeypatch, _FakeProvider(_fake_item(
+    """AI 返回过去的时间时不采用（整体校验失败走逐项保留，时间不采用）。"""
+    _install(monkeypatch, _FakeProvider([_fake_item(
         title="交报告", due="2026-01-01T10:00:00+08:00", evidence="交报告",
-    )))
+    )]))
     draft = start_or_resume(two_classes.user_a)
-    draft = handle_text(draft, "交报告", frozen_now)
+    text = "交报告"
+    ai_items = _feed(two_classes.user_a, text, frozen_now)
+    draft = handle_text(draft, text, frozen_now, ai_items=ai_items)
     assert not draft.slots.get("due_at"), "AI 的过去时间不采用"
     assert draft.asking == "due_at", "照常追问时间"
     assert draft.slots.get("title") == "交报告"
@@ -125,8 +177,9 @@ def test_no_ai_note_without_ai(two_classes, frozen_now, monkeypatch):
 
     _install(monkeypatch, _Unready())
     draft = start_or_resume(two_classes.user_a)
-    draft = choose_template(draft, "homework", frozen_now)
-    draft = handle_text(draft, "交实验报告", frozen_now)
+    ai_items = _feed(two_classes.user_a, "交实验报告", frozen_now)
+    assert ai_items == []
+    draft = handle_text(draft, "交实验报告", frozen_now, ai_items=ai_items)
     draft = handle_text(draft, "12月1日 18:00", frozen_now)
     assert draft.status == "confirming"
     card = draft.turns.filter(role="assistant", kind="card").last().text
@@ -134,16 +187,21 @@ def test_no_ai_note_without_ai(two_classes, frozen_now, monkeypatch):
 
 
 def test_answer_followup_does_not_call_ai(two_classes, frozen_now, monkeypatch):
-    """回答追问时不调用 AI（get_provider 抛错证明未被调用）。"""
-    def _boom():
-        raise AssertionError("回答追问时不应调用 AI")
+    """回答追问时不调用 AI（草稿在追问中，prefetch_ai 直接返回空）。"""
+    calls = {"n": 0}
 
-    monkeypatch.setattr(
-        "apps.interpretation.providers.http_model.get_provider", _boom
-    )
+    class _Counting:
+        def extract(self, request):
+            calls["n"] += 1
+            return _FakeProvider([_fake_item(title="交实验报告", evidence="交实验报告")]).extract(request)
+
+    _install(monkeypatch, _Counting())
     draft = start_or_resume(two_classes.user_a)
     draft = choose_template(draft, "homework", frozen_now)
     draft = handle_text(draft, "交实验报告", frozen_now)  # 追问时间
-    draft = handle_text(draft, "12月1日 18:00", frozen_now)  # 回答追问
+    ai_items = prefetch_ai(two_classes.user_a, "12月1日 18:00", frozen_now)
+    assert ai_items == [], "追问中的草稿不触发 AI 预取"
+    draft = handle_text(draft, "12月1日 18:00", frozen_now, ai_items=ai_items)  # 回答追问
     assert draft.status == "confirming"
     assert draft.slots["title"] == "交实验报告"
+    assert calls["n"] == 0, "回答追问时不应调用 AI"

@@ -477,3 +477,61 @@ def test_this_week_past_weekday_is_past(two_classes, frozen_now):
     draft = handle_text(draft, "这周一 9点", tuesday)
     assert draft.asking == "due_at", "这周一已过应按过去时间重新追问"
     assert "这个时间已经过去了" in _last_assistant_text(draft)
+
+
+def test_effective_remind_falls_back_when_default_too_late(two_classes, frozen_now, student_user):
+    """B-5：今晚 23 点截止的收材料，默认 1 天来不及，降档为 2 小时。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "materials", frozen_now)
+    draft = handle_text(draft, "今晚11点前收集身份证复印件", frozen_now)
+    assert draft.asking == "materials", "时间已过前事项已保留，接下来追问材料"
+    assert draft.slots.get("title") == "收集身份证复印件", "事项不带“前”字"
+    draft = handle_text(draft, "身份证复印件", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = confirmation_card(draft, frozen_now)
+    assert "提醒：截止前 2 小时（离截止不足 1 天，已自动调整）" in card
+    assert "截止前 1 天（默认）" not in card
+
+    result = confirm(draft, two_classes.user_a, now=frozen_now)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    due = datetime.fromisoformat(draft.slots["due_at"])
+    assert revision.remind_at is not None
+    assert abs((due - revision.remind_at).total_seconds() - 120 * 60) < 1, "remind_at 应为截止前 2 小时"
+
+
+def test_manual_remind_too_late_also_adjusts(two_classes, frozen_now, student_user):
+    """B-5：老师手动设置来不及的提醒也自动降档并在卡片说明。"""
+    from apps.workflows.assistant_flow import confirmation_card
+
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "交实验报告", frozen_now)
+    draft = handle_text(draft, "今晚11点半", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    draft = edit_field(draft, "remind_before", frozen_now)
+    draft = handle_text(draft, "提前 1 天", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    card = confirmation_card(draft, frozen_now)
+    assert "已自动调整" in card
+    result = confirm(draft, two_classes.user_a, now=frozen_now)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    assert revision.remind_at is not None
+    due = datetime.fromisoformat(draft.slots["due_at"])
+    assert abs((due - revision.remind_at).total_seconds() - 120 * 60) < 1
+
+
+def test_student_task_list_shows_kai_shi(two_classes, frozen_now, student_user, client):
+    """B-6：学生待办里集合通知显示“开始”。"""
+    from django.urls import reverse
+
+    draft = _start(two_classes, frozen_now)
+    draft = handle_text(draft, "后天下午3点到教1-222集合开班会", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    confirm(draft, two_classes.user_a, now=frozen_now)
+
+    client.force_login(student_user)
+    body = client.get(reverse("my-tasks")).content.decode()
+    assert "开始 " in body, "集合通知的待办卡片应显示“开始 …”"
+    assert "开班会" in body

@@ -119,16 +119,40 @@ def time_label(template: str) -> str:
     return TIME_LABELS.get(template, "截止")
 
 
+def duration_text(minutes: int) -> str:
+    """分钟数换算为时长文字，如 1440 → “1 天”、90 → “90 分钟”。"""
+    if minutes % 1440 == 0:
+        return f"{minutes // 1440} 天"
+    if minutes % 60 == 0:
+        return f"{minutes // 60} 小时"
+    return f"{minutes} 分钟"
+
+
 def remind_text(minutes: int, template: str) -> str:
     """提醒换算成文字；minutes 为 0 表示不提醒。"""
     if not minutes:
         return "不提醒"
-    label = time_label(template)
-    if minutes % 1440 == 0:
-        return f"{label}前 {minutes // 1440} 天"
-    if minutes % 60 == 0:
-        return f"{label}前 {minutes // 60} 小时"
-    return f"{label}前 {minutes} 分钟"
+    return f"{time_label(template)}前 {duration_text(minutes)}"
+
+
+REMIND_FALLBACKS = (1440, 120, 60)
+
+
+def effective_remind(minutes: int, due, now) -> tuple[int | None, bool]:
+    """算实际生效的提醒分钟数（B-5）。
+
+    期望档来得及就直接用；来不及才自动换成还来得及的最长档
+    （1 天 → 2 小时 → 1 小时），都来不及就不提醒。
+    返回 (实际分钟数或 None, 是否调整过)。
+    """
+    if not minutes:
+        return None, False
+    if (due - timedelta(minutes=minutes)) > now:
+        return minutes, False
+    for candidate in sorted(REMIND_FALLBACKS, reverse=True):
+        if (due - timedelta(minutes=candidate)) > now:
+            return candidate, True
+    return None, True
 
 
 def field_of(template: str, key: str) -> FieldSpec:

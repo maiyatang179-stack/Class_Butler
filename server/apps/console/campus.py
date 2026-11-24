@@ -17,6 +17,7 @@ from apps.chat.models import ChatMessage, DirectMessage
 from apps.roster.models import Classroom, Membership
 from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.workflows.class_dashboard import overdue_notices_for
+from apps.workflows.notice_templates import time_label
 from apps.workflows.web_notices import current_revisions, personal, with_revision
 
 _DM_PREFIX_RE = re.compile(r"^【[^【】｜]+｜[^【】｜]+】")
@@ -56,6 +57,8 @@ def tasks(request):
         rows = rows.filter(done_at__isnull=True, notice__status="active").order_by("due", "pk")
     if request.GET.get("fragment") == "1":
         row_list = list(rows)
+        for row in row_list:
+            row.time_label = time_label(row.notice.template)
         return render(request, "console/task_list.html",
                       {"rows": row_list, "completed": completed, "now": timezone.now(),
                        "data_version": _tasks_version(row_list)})
@@ -63,6 +66,8 @@ def tasks(request):
     has_membership = Membership.objects.filter(
         student__web_user=request.user, active=True).exists()
     is_manager = bool(managed_class_ids(request.user))
+    for row in rows:
+        row.time_label = time_label(row.notice.template)
     return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
         "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
         "task_view": True, "classes": conversations(request.user),
@@ -166,6 +171,8 @@ def chat(request, class_id):
     for message in feed:
         message.revision = revisions.get(message.notice_id)
         message.task = assigned.get(message.notice_id)
+        if message.notice_id:
+            message.time_label = time_label(message.notice.template)
     context = {
         "classroom": room, "feed": feed, "manager": manager, "page": page,
         "request_id": uuid.uuid4(),

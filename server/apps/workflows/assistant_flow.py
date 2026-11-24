@@ -20,6 +20,8 @@ from apps.roster.permissions import can_publish, managed_class_ids
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
+    duration_text,
+    effective_remind,
     field_of,
     guess_template,
     next_missing,
@@ -443,8 +445,10 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
                  kind=AssistantTurn.KIND_ASK)
             return None
         remind = slots.get("remind_before")
-        if remind is not None and due - timedelta(minutes=int(remind)) <= now:
-            remind = None
+        if remind is not None and int(remind) and due is not None:
+            remind, _adjusted = effective_remind(int(remind), due, now)
+        elif remind is not None:
+            remind = int(remind) or None
         details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
 
         notice = publish_notice(
@@ -510,11 +514,15 @@ def _advance(draft: AssistantDraft, now: datetime) -> None:
     draft.status = AssistantDraft.STATUS_CONFIRMING
     draft.asking = ""
     draft.save(update_fields=["status", "asking", "updated_at"])
-    _say(draft, AssistantTurn.ROLE_ASSISTANT, confirmation_card(draft), kind=AssistantTurn.KIND_CARD)
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, confirmation_card(draft, now), kind=AssistantTurn.KIND_CARD)
 
 
-def confirmation_card(draft: AssistantDraft) -> str:
-    """确认卡片文案：班级、对象、事项、时间、地点、材料、链接与提醒。"""
+def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str:
+    """确认卡片文案：班级、对象、事项、时间、地点、材料、链接与提醒。
+
+    提醒行显示实际生效的值（B-5）：来不及的档位自动降档并注明。
+    """
+    now = now or timezone.now()
     slots, filled = with_defaults(draft.template, draft.slots)
     classroom = draft.classroom
     audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
@@ -528,9 +536,19 @@ def confirmation_card(draft: AssistantDraft) -> str:
         if slots.get(key):
             lines.append(f"{label}：{slots[key]}")
     remind = slots.get("remind_before")
-    if remind is not None:
+    if remind is not None and int(remind) and due is not None:
+        effective, adjusted = effective_remind(int(remind), due, now)
         defaulted = any(f.key == "remind_before" for f in filled)
-        suffix = "（默认）" if defaulted and int(remind) else ""
-        lines.append(f"提醒：{remind_text(int(remind), draft.template)}{suffix}")
+        if effective is None:
+            lines.append(f"提醒：不提醒（离{time_label(draft.template)}不足 "
+                         f"{duration_text(int(remind))}，已自动调整）")
+        elif adjusted:
+            lines.append(f"提醒：{remind_text(effective, draft.template)}（离"
+                         f"{time_label(draft.template)}不足 {duration_text(int(remind))}，已自动调整）")
+        else:
+            suffix = "（默认）" if defaulted else ""
+            lines.append(f"提醒：{remind_text(effective, draft.template)}{suffix}")
+    elif remind is not None:
+        lines.append(f"提醒：{remind_text(int(remind), draft.template)}")
     lines.append("确认无误请点“确认发布”。")
     return "\n".join(lines)

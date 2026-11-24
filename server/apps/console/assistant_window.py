@@ -19,6 +19,7 @@ from apps.workflows.assistant_flow import (
     choose_class,
     choose_template,
     confirm,
+    confirmation_card,
     discard,
     edit_field,
     handle_text,
@@ -168,6 +169,14 @@ def _page(request):
         confirm_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_CARD
         ).last()
+        if confirm_turn is None:
+            # B-8 兜底：kind 迁移前的旧草稿没有 card 消息，补发一张确认卡片
+            confirm_turn = AssistantTurn.objects.create(
+                draft=draft,
+                role=AssistantTurn.ROLE_ASSISTANT,
+                text=confirmation_card(draft),
+                kind=AssistantTurn.KIND_CARD,
+            )
         template_fields = {f.key for f in TEMPLATES[draft.template].fields}
         for key in EDITABLE_FIELDS:
             if key in template_fields:

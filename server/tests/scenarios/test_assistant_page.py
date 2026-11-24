@@ -342,3 +342,36 @@ def test_restart_button_discards_open_draft(two_classes, client):
         user=two_classes.user_a, status=AssistantDraft.STATUS_COLLECTING
     ).order_by("-pk").first()
     assert fresh.pk != draft.pk, "放弃后可以开始新草稿"
+
+
+def test_confirming_draft_without_card_regenerates_card(two_classes, client, monkeypatch):
+    """B-8：kind 迁移前的旧草稿（无 card 消息）打开页面时自动补发确认卡片。"""
+    from datetime import UTC, datetime
+
+    import django.utils.timezone as djtz
+    from django.urls import reverse
+
+    from apps.workflows.assistant_flow import choose_template, handle_text, start_or_resume
+
+    now = datetime(2026, 11, 24, 14, 0, tzinfo=UTC)
+    monkeypatch.setattr(djtz, "now", lambda: now)
+    draft = start_or_resume(two_classes.user_a)
+    draft = choose_template(draft, "other", now)
+    draft = handle_text(draft, "交实验报告", now)
+    draft = handle_text(draft, "12月1日 18:00", now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    draft.turns.filter(kind=AssistantTurn.KIND_CARD).delete()
+
+    client.force_login(two_classes.user_a)
+    body = client.get(reverse("assistant-chat")).content.decode()
+    assert "确认发布" in body, "缺卡片时应自动补发，恢复确认发布按钮"
+    assert "交实验报告" in body
+    card = draft.turns.filter(kind=AssistantTurn.KIND_CARD).last()
+    assert card is not None and card.text.startswith("班级：")
+
+    resp = client.post(reverse("assistant-chat"), {
+        "action": "confirm", "request_id": "eeee0002-0000-0000-0000-000000000001",
+    })
+    assert resp.status_code == 302
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_PUBLISHED

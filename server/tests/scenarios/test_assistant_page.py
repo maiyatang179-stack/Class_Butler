@@ -437,3 +437,45 @@ def test_forged_stale_choice_rejected(two_classes, client):
     assert draft.asking == "location"
     body = client.get(assistant).content.decode()
     assert "这个选项已过期" in body
+
+def test_confirm_card_audience_edit_button_follows_plan(two_classes, client, monkeypatch):
+    """6A：有 active 方案时确认卡片显示“修改对象”，没有方案时不显示且 edit 返回 400。"""
+    from datetime import UTC, datetime
+
+    import django.utils.timezone as djtz
+
+    from apps.roster.models import Team, TeamPlan
+
+    now = datetime(2026, 11, 24, 14, 0, tzinfo=UTC)
+    monkeypatch.setattr(djtz, "now", lambda: now)
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "template", "key": "other",
+        "request_id": "b0000001-0000-0000-0000-000000000001",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "小组讨论",
+        "request_id": "b0000001-0000-0000-0000-000000000002",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "12月1日 18:00",
+        "request_id": "b0000001-0000-0000-0000-000000000003",
+    })
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+
+    body = client.get(assistant).content.decode()
+    assert "修改对象" not in body, "没有长期小组方案时不应显示修改对象"
+    resp = client.post(assistant, {
+        "action": "edit", "field": "audience",
+        "request_id": "b0000001-0000-0000-0000-000000000004",
+    })
+    assert resp.status_code == 400, "没有方案时修改对象应返回 400"
+
+    plan = TeamPlan.objects.create(
+        classroom=two_classes.class_a, title="长期小组", mode="fixed", active=True
+    )
+    Team.objects.create(plan=plan, name="第一组", sort=0)
+    body = client.get(assistant).content.decode()
+    assert "修改对象" in body, "有 active 方案时确认卡片应有修改对象按钮"

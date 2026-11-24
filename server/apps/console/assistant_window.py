@@ -17,6 +17,7 @@ from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.workflows.assistant_flow import (
     FlowError,
     answer_choice,
+    can_change_audience,
     can_change_on_behalf,
     choose_class,
     choose_template,
@@ -31,7 +32,7 @@ from apps.workflows.assistant_flow import (
 )
 from apps.workflows.notice_templates import TEMPLATES, field_of, template_buttons
 
-EDITABLE_FIELDS = ("title", "due_at", "location", "materials", "link", "submit_method", "remind_before", "on_behalf_of")
+EDITABLE_FIELDS = ("title", "due_at", "location", "materials", "link", "submit_method", "remind_before", "on_behalf_of", "audience")
 OPEN_STATUSES = (AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING)
 
 
@@ -131,6 +132,7 @@ def _editable_field(draft, field: str) -> bool:
     """field 必须同时在可修改字段里、在当前模板的字段里。
 
     D-3：on_behalf_of 不走模板字段校验，只看 can_change_on_behalf。
+    6A：audience 同样不走模板字段校验，只看 can_change_audience。
     """
     if field not in EDITABLE_FIELDS:
         return False
@@ -138,6 +140,8 @@ def _editable_field(draft, field: str) -> bool:
         return False
     if field == "on_behalf_of":
         return can_change_on_behalf(draft)
+    if field == "audience":
+        return can_change_audience(draft)
     return field in {f.key for f in TEMPLATES[draft.template].fields}
 
 
@@ -186,6 +190,8 @@ def _page(request):
                 editable.append((key, field_of(draft.template, key).label))
         if can_change_on_behalf(draft):
             editable.insert(0, ("on_behalf_of", "发布身份"))
+        if can_change_audience(draft):
+            editable.insert(0, ("audience", "对象"))
     if draft.asking:
         asking_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK

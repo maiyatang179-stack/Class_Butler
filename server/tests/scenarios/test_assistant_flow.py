@@ -601,3 +601,115 @@ _D13_CASES = [
 def test_extract_title_strips_jiezhi(text, title):
     """D-13：紧挨时间的“截止/截止前/截止到”跟随时间一起去掉。"""
     assert _extract_title(text) == title, f"{text} 事项应为「{title}」"
+
+def _team_setup(classroom, mode, team_specs):
+    """建 active 长期小组方案：team_specs 为 (组名, [学号]) 列表。"""
+    from apps.roster.models import Team, TeamMember, TeamPlan
+
+    plan = TeamPlan.objects.create(
+        classroom=classroom, title="长期小组", mode=mode, active=True
+    )
+    memberships = {
+        m.student.student_no: m
+        for m in Membership.objects.filter(classroom=classroom, active=True).select_related("student")
+    }
+    for sort, (name, nos) in enumerate(team_specs):
+        team = Team.objects.create(plan=plan, name=name, sort=sort)
+        for no in nos:
+            TeamMember.objects.create(plan=plan, team=team, membership=memberships[no])
+    return plan
+
+
+def _confirming_draft_with_audience(two_classes, frozen_now, team_name=None):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "小组讨论", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    if team_name is not None:
+        draft = edit_field(draft, "audience", frozen_now)
+        draft = handle_text(draft, team_name, frozen_now)
+        assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    return draft
+
+
+def test_publish_to_team_only_reaches_team_members(two_classes, frozen_now, django_user_model):
+    """6A：按小组发送只有组内学生收到待办和私聊，卡片对象行带组内人数。"""
+    plan = _team_setup(two_classes.class_a, "fixed", [
+        ("第一组", ["S001", "S002"]),
+        ("第二组", ["S003"]),
+    ])
+    zhang_user = django_user_model.objects.create_user("zhang_team", password="pw")
+    zhang = Student.objects.get(student_no="S001")
+    zhang.web_user = zhang_user
+    zhang.save(update_fields=["web_user"])
+
+    draft = _confirming_draft_with_audience(two_classes, frozen_now, "第一组")
+    assert draft.slots["audience"] == "第一组"
+    card = _last_assistant_text(draft)
+    assert "对象：第一组 2 人" in card
+    assert "没分组" not in card, "老师指定模式不提示没分组"
+
+    result = confirm(draft, two_classes.user_a, now=frozen_now)
+    notice = result.notice
+    assert sorted(notice.assignment_set.values_list("student__student_no", flat=True)) == ["S001", "S002"]
+    assert list(DirectMessage.objects.filter(notice=notice, kind="new").values_list("recipient_id", flat=True)) == [zhang_user.pk]
+    revision = notice.noticerevision_set.get(revision=1)
+    assert revision.team_plan_id == plan.pk
+    assert {row["student_no"]: row["group_key"] for row in revision.audience_snapshot} == {
+        "S001": "第一组", "S002": "第一组",
+    }
+    assert notice.assignment_set.get(student__student_no="S001").target_group_at_publish == "第一组"
+
+
+def test_team_card_shows_unassigned_hint_and_classwide_hides(two_classes, frozen_now):
+    """6A：自选方案有人没分组时按组卡片加提示行，发全班不出现。"""
+    _team_setup(two_classes.class_a, "self", [("第一组", ["S001"])])
+
+    draft = _confirming_draft_with_audience(two_classes, frozen_now, "第一组")
+    card = _last_assistant_text(draft)
+    assert "对象：第一组 1 人" in card
+    assert "还有 6 人没分组，不会收到这条通知" in card
+
+    draft = edit_field(draft, "audience", frozen_now)
+    draft = handle_text(draft, "全班", frozen_now)
+    assert draft.slots.get("audience") == "class"
+    card = _last_assistant_text(draft)
+    assert "对象：全班 7 人" in card
+    assert "没分组" not in card, "发全班时不应出现没分组提示"
+
+
+def test_forged_team_name_is_rejected(two_classes, frozen_now):
+    """6A：回答“发给谁？”时伪造不存在的小组名不写入 slots，重给选项。"""
+    _team_setup(two_classes.class_a, "fixed", [("第一组", ["S001"])])
+
+    draft = _confirming_draft_with_audience(two_classes, frozen_now)
+    draft = edit_field(draft, "audience", frozen_now)
+    assert draft.asking == "audience"
+    assert _last_choices(draft) == ["全班", "第一组"]
+    draft = handle_text(draft, "不存在的组", frozen_now)
+    assert draft.asking == "audience"
+    assert draft.slots.get("audience") is None
+    assert "请点下面的选项选择发送对象" in _last_assistant_text(draft)
+    assert _last_choices(draft) == ["全班", "第一组"]
+
+
+def test_confirm_rejects_team_after_plan_closed(two_classes, frozen_now):
+    """6A：方案在卡片生成后被结束，确认时不发布并退回追问对象。"""
+    from apps.notices.models import Notice
+
+    plan = _team_setup(two_classes.class_a, "fixed", [("第一组", ["S001"])])
+    draft = _confirming_draft_with_audience(two_classes, frozen_now, "第一组")
+
+    plan.active = False
+    plan.save(update_fields=["active"])
+    with pytest.raises(FlowError) as exc:
+        confirm(draft, two_classes.user_a, now=frozen_now)
+    assert exc.value.code == "INVALID_AUDIENCE"
+    assert exc.value.message == "这个小组已经不存在，请重新选择对象"
+    assert Notice.objects.count() == 0
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    assert draft.asking == "audience"
+    assert draft.slots.get("audience") is None
+    assert _last_choices(draft) == ["全班"], "方案结束后退回追问只剩全班可选"

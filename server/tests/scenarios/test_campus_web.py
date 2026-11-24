@@ -109,3 +109,20 @@ def test_worker_encrypts_once_and_skips_completed(client, two_classes, settings,
     task.save()
     send_pending()
     assert len(calls) == 1
+
+
+def test_assistant_hint_hidden_for_students(client, two_classes, django_user_model):
+    """A-9：学生在群里发 @班务助手 不显示“发布通知请到「助手」”提示。"""
+    room = two_classes.class_a
+    student = Student.objects.create(
+        student_no="hint-student", name="小李",
+        web_user=django_user_model.objects.create_user("hint-student-user"),
+    )
+    Membership.objects.create(classroom=room, student=student)
+    thread = reverse("class-chat", args=[room.pk])
+    client.force_login(student.web_user)
+    client.post(thread, {"text": "@班务助手 请发布通知", "request_id": str(uuid.uuid4())})
+    body = client.get(thread).content.decode()
+    assert "发布通知请到" not in body, "学生不应看到去助手发布的提示"
+    message = ChatMessage.objects.filter(text__startswith="@班务助手").get()
+    assert message.author == student.web_user, "照常作为普通群消息发出"

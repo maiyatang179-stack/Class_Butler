@@ -150,7 +150,7 @@ def chat(request, class_id):
         )
         if message.classroom_id != class_id or message.text != text:
             return HttpResponseBadRequest("请求标识已使用")
-        if created and text.startswith("@班务助手"):
+        if created and manager and text.startswith("@班务助手"):
             request.session["chat_assistant_hint"] = str(room.pk)
         return redirect("class-chat", class_id=room.pk)
     messages = ChatMessage.objects.filter(classroom=room).select_related("author", "notice").order_by("-id")

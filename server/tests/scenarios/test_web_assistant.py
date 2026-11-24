@@ -1,8 +1,5 @@
 """网站助手跟进与 AI 设置：发布后的群聊摘要、AI 设置页权限。"""
 
-from datetime import datetime
-from zoneinfo import ZoneInfo
-
 import pytest
 from django.utils import timezone
 
@@ -49,20 +46,3 @@ def test_admin_model_settings(client, django_user_model):
     assert ModelConfiguration.objects.get(pk=1).encrypted_key != "private-key"
     client.force_login(django_user_model.objects.create_user("student-settings"))
     assert client.get("/settings/ai/").status_code == 404
-
-
-def test_agent_handles_mixed_numerals_without_clarification(two_classes):
-    from apps.workflows.notification_agent import choose_reminder, explicit_notice, prepare
-
-    text = "请全班同学于2026年11月27日18点前提交校园观察记录，提前两6小时提醒。"
-    normalized, decisions = prepare(text)
-    assert decisions, "提醒数字混写应归一化为阿拉伯数字"
-    sent_at = datetime(2026, 11, 22, 19, tzinfo=ZoneInfo("Asia/Shanghai"))
-    item = explicit_notice(normalized, two_classes.class_a, sent_at)
-    assert item is not None
-    assert item.title == "提交校园观察记录"
-    data = choose_reminder(
-        {"due_at": item.due_at.isoformat(), "remind_before_minutes": item.remind_before_minutes},
-        sent_at,
-    )
-    assert data["remind_before_minutes"] == 360

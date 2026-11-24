@@ -21,11 +21,10 @@ def _degraded_data(two_classes, provider, sent_at):
     import logging
 
     from apps.interpretation.schemas import ExtractRequest, degraded_result, validate_result
-    from apps.workflows.notification_agent import known_groups
 
     request = ExtractRequest(
         text=TEXT, sent_at=sent_at, timezone=two_classes.class_a.timezone,
-        known_groups=known_groups(two_classes.class_a),
+        known_groups=["第一组"],
     )
     try:
         parsed = validate_result(request, provider.extract(request))

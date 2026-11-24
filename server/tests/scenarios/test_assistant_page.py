@@ -3,7 +3,7 @@
 import pytest
 from django.urls import reverse
 
-from apps.chat.models import AssistantDraft, AssistantTurn
+from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
 from apps.roster.models import Membership, Student
 
 pytestmark = pytest.mark.django_db
@@ -153,3 +153,64 @@ def test_choice_post_uses_quick_option(two_classes, client):
     draft.refresh_from_db()
     assert draft.status == AssistantDraft.STATUS_CONFIRMING
     assert draft.slots.get("due_at")
+
+
+def test_student_gets_404_on_assistant(two_classes, client, student_user):
+    client.force_login(student_user)
+    assert client.get(reverse("assistant-chat")).status_code == 404
+
+
+def test_full_gathering_flow_confirms_and_publishes(two_classes, client, student_user):
+    from apps.notices.models import Notice
+
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "template", "key": "gathering",
+        "request_id": "aaaaaaa1-0000-0000-0000-000000000001",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "明晚8点到教1-222集合上课",
+        "request_id": "aaaaaaa1-0000-0000-0000-000000000002",
+    })
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING, "事项、时间、地点都有，应直接进入确认"
+    body = client.get(assistant).content.decode()
+    assert "地点：教1-222" in body
+    assert "确认发布" in body
+
+    client.post(assistant, {
+        "action": "confirm", "request_id": "aaaaaaa1-0000-0000-0000-000000000003",
+    })
+    notice = Notice.objects.get()
+    dm = DirectMessage.objects.get(recipient=student_user, notice=notice)
+    assert "地点：教1-222" in dm.text, "学生私聊应带地点"
+    group_message = ChatMessage.objects.get(classroom=two_classes.class_a, notice=notice)
+    assert group_message.text == "发布了通知：集合上课"
+
+    chat_body = client.get(reverse("class-chat", args=[two_classes.class_a.pk])).content.decode()
+    assert "群通知" in chat_body, "班级群出现通知卡片"
+
+
+def test_double_confirm_with_same_request_id_publishes_once(two_classes, client, student_user):
+    from apps.notices.models import Notice
+
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "template", "key": "gathering",
+        "request_id": "bbbbbbb1-0000-0000-0000-000000000001",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "明晚8点到教1-222集合上课",
+        "request_id": "bbbbbbb1-0000-0000-0000-000000000002",
+    })
+    confirm_payload = {
+        "action": "confirm", "request_id": "bbbbbbb1-0000-0000-0000-000000000003",
+    }
+    first = client.post(assistant, confirm_payload)
+    assert first.status_code == 302
+    second = client.post(assistant, confirm_payload)
+    assert second.status_code == 302
+    assert Notice.objects.count() == 1, "同一个 request_id 双击确认只生成一条通知"
+    assert ChatMessage.objects.filter(notice__isnull=False).count() == 1

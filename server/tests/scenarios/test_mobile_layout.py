@@ -215,3 +215,40 @@ def test_desktop_assistant_inbox_two_panes(live_server, student_for_layout):
         assert rail_width < 100, f"电脑端导航栏应为窄栏（<100px），实际 {rail_width}"
         ctx.close()
         browser.close()
+
+@_browser
+def test_mobile_assistant_window_layout(live_server, two_classes):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        page = ctx.new_page()
+        page.goto(live_server.url + "/", wait_until="domcontentloaded")
+        page.wait_for_selector('input[name="username"]', timeout=15000)
+        page.fill('input[name="username"]', "owner_a")
+        page.fill('input[name="password"]', "pw")
+        page.click("form button")
+        page.wait_for_load_state("domcontentloaded")
+        page.goto(live_server.url + "/assistant/", wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+
+        rail = page.query_selector(".rail")
+        assert rail is None or rail.bounding_box() is None, "手机端助手页应隐藏底部标签栏"
+        back = page.query_selector(".thread-head .back")
+        assert back is not None and back.is_visible(), "左上角返回按钮应可见"
+        composer = page.query_selector("#chat-text")
+        assert composer is not None and composer.is_visible(), "输入框应在屏幕内"
+        box = composer.bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390, f"输入框不应超出视口，实际 {box}"
+        buttons = page.query_selector_all(".template-btn")
+        assert len(buttons) == 6, "应有六个模板按钮"
+        for btn in buttons:
+            b = btn.bounding_box()
+            assert b is not None and b["height"] > 0, "模板按钮应可见"
+            assert b["y"] + b["height"] <= 844, f"模板按钮应完整显示在屏幕内，实际 {b}"
+        overflow = page.evaluate(
+            "() => document.documentElement.scrollWidth - window.innerWidth")
+        assert overflow == 0, f"助手页不应有横向滚动，超出 {overflow}px"
+        ctx.close()
+        browser.close()

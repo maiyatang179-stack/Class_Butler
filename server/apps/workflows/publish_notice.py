@@ -8,6 +8,7 @@ from django.db import transaction
 from apps.notices.models import Assignment, Notice, NoticeRevision
 from apps.roster.models import AuditEvent, Classroom, GroupPlan, Membership
 from apps.roster.permissions import can_publish
+from apps.workflows.direct_messages import notify_students
 
 
 class PublishError(Exception):
@@ -81,11 +82,14 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem) -> Notice
             for m in memberships
         )
 
+        report = notify_students(notice=notice, kind="new")
+
         AuditEvent.objects.create(
             actor=author.username,
             classroom=classroom,
             action="notice.publish",
             object_ref=short_code,
-            summary=f"发布「{item.title}」，应收 {len(memberships)} 人",
+            summary=f"发布「{item.title}」，应收 {len(memberships)} 人，"
+            f"私聊已发 {report.sent} 人、{report.skipped} 人无账号",
         )
     return notice

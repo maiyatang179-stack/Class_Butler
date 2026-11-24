@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from apps.console.models import ChatMessage
+from apps.chat.models import ChatMessage
 from apps.notices.models import Notice
 
 pytestmark = pytest.mark.django_db

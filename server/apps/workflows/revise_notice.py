@@ -1,11 +1,14 @@
 """修订事务：expected_revision 乐观锁、版本递增、保留回执与收件快照、写审计。"""
 
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
 
+from apps.chat.models import ChatMessage
 from apps.notices.models import Notice, NoticeRevision
 from apps.roster.models import AuditEvent
+from apps.workflows.direct_messages import notify_students, render_change_text
 
 
 class ReviseError(Exception):
@@ -20,6 +23,7 @@ def revise_notice(
     *,
     notice_id,
     actor: str,
+    actor_user,
     changes: dict,
     expected_revision: int | None = None,
     remind_before_minutes: int | None = None,
@@ -59,6 +63,18 @@ def revise_notice(
         )
         notice.current_revision = new_revision_no
         notice.save(update_fields=["current_revision", "updated_at"])
+
+        change_text = render_change_text(notice)
+        if change_text is not None:
+            notify_students(notice=notice, kind="change", text=change_text)
+            ChatMessage.objects.create(
+                classroom=notice.classroom,
+                author=actor_user,
+                text=change_text,
+                is_request=False,
+                notice=None,
+                request_id=uuid.uuid4(),
+            )
 
         AuditEvent.objects.create(
             actor=actor,

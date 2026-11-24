@@ -5,7 +5,8 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.console.models import ChatMessage, PushDevice
+from apps.chat.models import ChatMessage
+from apps.console.models import PushDevice
 from apps.console.reminders import send_pending
 from apps.notices.models import Assignment
 from apps.roster.models import Membership, Student

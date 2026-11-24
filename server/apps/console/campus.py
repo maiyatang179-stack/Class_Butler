@@ -12,9 +12,10 @@ from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from apps.console.models import ChatMessage
+from apps.chat.models import ChatMessage, DirectMessage
 from apps.roster.models import Classroom, Membership
 from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.roster.selectors import get_authorized_class
@@ -83,7 +84,27 @@ def receipt(request, pk):
         changes["done_at"] = Coalesce(F("done_at"), now)
     if not rows.update(**changes):
         raise Http404
+    next_url = request.POST.get("next", "")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(next_url)
     return redirect("my-tasks")
+
+
+@login_required
+def assistant_inbox(request):
+    """班务助手私聊页：只显示当前用户的私聊，打开即全部标为已读。"""
+    if not Membership.objects.filter(student__web_user=request.user, active=True).exists():
+        raise Http404
+    now = timezone.now()
+    DirectMessage.objects.filter(recipient=request.user, read_at__isnull=True).update(read_at=now)
+    messages = (
+        DirectMessage.objects.filter(recipient=request.user)
+        .select_related("classroom", "notice", "assignment", "assignment__notice")
+        .order_by("created_at")
+    )
+    return render(request, "console/assistant_inbox.html", {"messages": messages})
 
 
 def conversations(user):

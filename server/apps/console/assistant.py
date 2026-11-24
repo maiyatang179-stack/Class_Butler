@@ -6,8 +6,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.chat.models import ChatMessage
 from apps.console.campus import PublicationForm
-from apps.console.models import ChatMessage
 from apps.roster.models import Classroom, GroupPlan
 from apps.roster.permissions import can_publish
 from apps.workflows.publish_notice import PublishItem, publish_notice

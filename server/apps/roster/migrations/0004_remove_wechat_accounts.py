@@ -16,6 +16,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('roster', '0003_groupplan_groupchoice_and_more'),
+        ('delivery', '0008_remove_wechat_delivery'),
     ]
 
     operations = [

@@ -12,6 +12,7 @@ venv/
 deploy/.env
 
 # 本地数据
+*.sqlite3
 db.sqlite3
 db.before-remove-wechat.sqlite3
 gateway_journal.sqlite3
@@ -19,6 +20,7 @@ gateway_journal.sqlite3
 
 # Agent 工作目录（不得入库）
 .codeartsdoer/
+.spec/
 
 # IDE
 .idea/

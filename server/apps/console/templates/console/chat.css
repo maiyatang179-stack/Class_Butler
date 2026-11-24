@@ -50,3 +50,20 @@ body{font-size:16px;background:#f4f4f4}
  .task-pane .card,.workspace-scroll .card{padding:16px}.section-meta{max-width:45%;font-size:12px}
  .composer{padding-bottom:8px}.composer .sendbar{min-width:54px}.in-list .sidebar{grid-row:1}
 }
+/* 班务助手私聊：消息页置顶行与私聊卡片 */
+.assistant-avatar{background:#3f8265;font-size:13px}
+.assistant-row .group-avatar{border-radius:50%}
+.assistant-row.selected{background:#d7dbd8}
+.assistant-badge{position:absolute;right:14px;top:14px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#d5493a;color:#fff;font-size:12px;font-weight:600;display:grid;place-items:center}
+.assistant-pane{grid-template-rows:auto minmax(0,1fr)}
+.assistant-pane #history{padding:15px clamp(14px,2.6vw,52px)}
+.dm-card{background:#fff;border:1px solid #dde3de;border-radius:8px;padding:14px 16px;margin:0 0 14px;max-width:min(100%,560px);overflow-wrap:anywhere}
+.dm-card .dm-head{display:block;color:#657269;font-size:13px;margin:0 0 6px}
+.dm-card .dm-text{margin:0 0 10px}
+.dm-card .dm-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dm-foot time{color:#657269;font-size:12px}
+.dm-foot .tag-ok{color:#166c43;font-size:13px}
+.dm-foot .tag-bad{color:#8a8f8b;font-size:13px}
+.dm-foot .tag-muted{color:#657269;font-size:13px}
+.dm-foot .btn{border:1px solid #d7e5da;border-radius:6px;background:#e2eee4;color:#166c43;padding:6px 12px;font-size:14px}
+.dm-foot .btn-light{background:#fff}

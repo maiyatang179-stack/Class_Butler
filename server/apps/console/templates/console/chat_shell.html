@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{% if classroom %}{{ classroom.name }} · {% endif %}{{ workspace_label }} · 班务助手</title>
 <style>{% include "console/chat.css" %}</style></head>
-<body><main class="messenger {% if request.resolver_match.url_name == "class-chat" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
+<body><main class="messenger {% if request.resolver_match.url_name == "class-chat" or request.resolver_match.url_name == "assistant-inbox" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
 <nav class="rail" aria-label="主要导航">
 <span class="identity" title="{{ user.get_full_name|default:user.username }}">{{ user.get_full_name|default:user.username|slice:":1" }}</span>
 <a class="{% if workspace_section == "tasks" %}active{% endif %}" href="{% url 'my-tasks' %}" title="待办"><i class="task-icon">✓</i><span>待办</span></a>
@@ -13,6 +13,10 @@
 <aside class="sidebar" aria-label="消息列表">
 <div class="side-top"><h1>消息</h1><label class="search"><i></i><input id="group-search" type="search" placeholder="搜索群聊" aria-label="搜索群聊"></label></div>
 <div class="room-list">
+{% if workspace_assistant %}<a class="room-row assistant-row{% if request.resolver_match.url_name == "assistant-inbox" %} selected{% endif %}" href="{% url 'assistant-inbox' %}" data-name="班务助手">
+<span class="group-avatar assistant-avatar" aria-hidden="true">助手</span>
+<span class="room-copy"><span class="row-title">班务助手</span><span class="preview">{{ workspace_assistant.latest_text|default:"暂无消息" }}</span></span>
+{% if workspace_assistant.unread %}<span class="assistant-badge">{{ workspace_assistant.unread }}</span>{% endif %}</a>{% endif %}
 {% for c in workspace_rooms %}<a class="room-row {% if c.pk == classroom.pk %}selected{% endif %}" {% if c.pk == classroom.pk %}aria-current="page"{% endif %} href="{% url 'class-chat' c.pk %}" data-name="{{ c.name }}">
 <span class="group-avatar hue-{{ c.short_prefix|length|divisibleby:2|yesno:'a,b' }}" aria-hidden="true">{{ c.name|slice:":2" }}</span>
 <span class="room-copy"><span class="row-title">{{ c.name }}</span><span class="preview">{{ c.latest_text|default:"暂无消息" }}</span></span>

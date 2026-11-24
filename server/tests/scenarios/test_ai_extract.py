@@ -10,9 +10,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from apps.roster.models import Membership, Student
+from apps.chat.models import AssistantDraft
+from apps.roster.models import ClassRole, Membership, Student
 from apps.workflows.assistant_flow import (
     choose_template,
+    confirm,
     handle_text,
     prefetch_ai,
     start_or_resume,
@@ -205,3 +207,50 @@ def test_answer_followup_does_not_call_ai(two_classes, frozen_now, monkeypatch):
     assert draft.status == "confirming"
     assert draft.slots["title"] == "交实验报告"
     assert calls["n"] == 0, "回答追问时不应调用 AI"
+
+def test_prefetch_without_open_draft_single_class(two_classes, frozen_now, monkeypatch):
+    """D-16：上一份草稿已发布、无进行中草稿时，只管一个班的老师第一句也预取 AI。"""
+    calls = {"n": 0}
+
+    class _Counting:
+        def extract(self, request):
+            calls["n"] += 1
+            return _FakeProvider([_fake_item(
+                title="交实验报告", due="2026-12-01T18:00:00+08:00", evidence="交实验报告",
+            )]).extract(request)
+
+    _install(monkeypatch, _Counting())
+    draft = start_or_resume(two_classes.user_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "交实验报告", frozen_now)
+    draft = handle_text(draft, "12月1日 18:00", frozen_now)
+    assert confirm(draft, two_classes.user_a, now=frozen_now) is not None
+    assert not AssistantDraft.objects.filter(
+        user=two_classes.user_a,
+        status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
+    ).exists(), "发布后没有进行中草稿"
+
+    ai_items = prefetch_ai(two_classes.user_a, "交实验报告", frozen_now)
+    assert calls["n"] >= 1, "无进行中草稿时第一句新通知也应调用 AI"
+    assert ai_items, "预取应拿到假模型返回的事项"
+
+    draft = start_or_resume(two_classes.user_a)
+    draft = handle_text(draft, "交实验报告", frozen_now, ai_items=ai_items)
+    assert draft.slots.get("ai_used") is True, "预取结果应在新草稿上生效"
+
+
+def test_prefetch_without_open_draft_multi_class_skipped(two_classes, frozen_now, monkeypatch, django_user_model):
+    """D-16：管多个班且无进行中草稿时不预取（之后本来就要先选班）。"""
+    calls = {"n": 0}
+
+    class _Counting:
+        def extract(self, request):
+            calls["n"] += 1
+            return _FakeProvider([]).extract(request)
+
+    _install(monkeypatch, _Counting())
+    multi = django_user_model.objects.create_user("teacher_multi", password="pw")
+    ClassRole.objects.create(classroom=two_classes.class_a, web_user=multi, role=ClassRole.ROLE_TEACHER)
+    ClassRole.objects.create(classroom=two_classes.class_b, web_user=multi, role=ClassRole.ROLE_TEACHER)
+    assert prefetch_ai(multi, "交实验报告", frozen_now) == []
+    assert calls["n"] == 0, "管多个班时不应调用 AI"

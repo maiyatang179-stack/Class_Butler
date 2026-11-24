@@ -501,26 +501,38 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
     调用，结果传给 handle_text；handle_text 及其调用链不再发网络请求。
     D-8：失败记 logger.warning（班级 id 与异常类型，不记原文），仍静默
     退回规则提取。
+    D-16：没有进行中草稿时按 start_or_resume 的规则只读推断班级——
+    只管一个班就用这个班的时区调用（发完一条接着发下一条的第一句话
+    也能预取）；管多个班不调用（之后本来就要先选班）。不在预取里建草稿。
     """
     now = now or timezone.now()
     text = text.strip()
+    if not text:
+        return []
     draft = AssistantDraft.objects.filter(
         user=user, status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
     ).select_related("classroom").first()
-    if not text or draft is None or draft.classroom is None:
-        return []
-    if draft.template or draft.asking:
-        return []
+    if draft is not None:
+        if draft.classroom is None or draft.template or draft.asking:
+            return []
+        classroom = draft.classroom
+    else:
+        class_ids = managed_class_ids(user)
+        if len(class_ids) != 1:
+            return []
+        classroom = _first_classroom(class_ids)
+        if classroom is None:
+            return []
     try:
         from apps.interpretation.providers.http_model import get_provider
         from apps.interpretation.schemas import ExtractRequest
 
         request = ExtractRequest(
-            text=text, sent_at=now, timezone=draft.classroom.timezone, known_groups=[],
+            text=text, sent_at=now, timezone=classroom.timezone, known_groups=[],
         )
         result = get_provider().extract(request)
     except Exception as exc:
-        logger.warning("AI 提取失败 classroom=%s error=%s", draft.classroom_id, type(exc).__name__)
+        logger.warning("AI 提取失败 classroom=%s error=%s", classroom.pk, type(exc).__name__)
         return []
     if result.intent != "publish" or not result.items:
         return []

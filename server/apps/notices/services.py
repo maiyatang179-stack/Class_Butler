@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from apps.notices.models import Assignment
 from apps.roster.models import AuditEvent, Membership
+from apps.roster.selectors import active_class_plan, team_of
 
 
 def format_local(dt, tz_name: str) -> str:
@@ -70,11 +71,13 @@ def add_recipient(notice, student, actor: str):
         ).first()
         if membership is None:
             raise ValueError("该学生不在本班有效名册中")
+        plan = active_class_plan(notice.classroom)
+        team = team_of(membership, plan) if plan is not None else None
         assignment, created = Assignment.objects.update_or_create(
             notice=notice, student=student,
             defaults={
                 "classroom": notice.classroom,
-                "target_group_at_publish": membership.group_key,
+                "target_group_at_publish": team.name if team is not None else "",
                 "revoked_at": None,
             },
         )

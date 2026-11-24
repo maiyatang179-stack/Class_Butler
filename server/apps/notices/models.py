@@ -48,7 +48,9 @@ class NoticeRevision(models.Model):
     due_at = models.DateTimeField(null=True, blank=True)
     remind_at = models.DateTimeField(null=True, blank=True)
     revision_reason = models.CharField(max_length=255, blank=True)
-    group_plan = models.ForeignKey("roster.GroupPlan", null=True, blank=True, on_delete=models.PROTECT)
+
+    team_plan = models.ForeignKey("roster.TeamPlan", null=True, blank=True, on_delete=models.PROTECT,
+                                  verbose_name="发布时的小组方案")
     audience_snapshot = models.JSONField(default=list)
     details = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -16,6 +16,7 @@ from django.views.decorators.http import require_POST
 from apps.chat.models import ChatMessage, DirectMessage
 from apps.roster.models import Classroom, Membership
 from apps.roster.permissions import managed_class_ids, manages_any_class
+from apps.roster.selectors import active_class_plan, team_of
 from apps.workflows.class_dashboard import overdue_notices_for
 from apps.workflows.direct_messages import publish_by_text
 from apps.workflows.notice_templates import time_label
@@ -155,9 +156,15 @@ def rooms(request):
 @login_required
 def my_classes(request):
     """学生只读班级页：班级名与自己所在的长期小组。"""
-    memberships = Membership.objects.filter(
-        student__web_user=request.user, active=True
-    ).select_related("classroom").order_by("classroom__name")
+    memberships = list(
+        Membership.objects.filter(
+            student__web_user=request.user, active=True
+        ).select_related("classroom").order_by("classroom__name")
+    )
+    for m in memberships:
+        plan = active_class_plan(m.classroom)
+        team = team_of(m, plan) if plan is not None else None
+        m.team_name = team.name if team is not None else ""
     return render(request, "console/my_classes.html", {"memberships": memberships})
 
 

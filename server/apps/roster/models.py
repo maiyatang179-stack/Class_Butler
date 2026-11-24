@@ -31,7 +31,7 @@ class Membership(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)
     student = models.ForeignKey(Student, on_delete=models.PROTECT)
-    group_key = models.CharField(max_length=64, blank=True)
+
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -81,24 +81,65 @@ class AuditEvent(models.Model):
         return f"{self.action}:{self.object_ref}"
 
 
-class GroupPlan(models.Model):
+
+class TeamPlan(models.Model):
+    """小组方案（6A）：scope=class 为班级长期小组，notice 为临时组队（6B）。"""
+
+    SCOPE_CLASS = "class"
+    SCOPE_NOTICE = "notice"
+    SCOPE_CHOICES = [(SCOPE_CLASS, "班级长期小组"), (SCOPE_NOTICE, "临时组队")]
+    MODE_SELF = "self"
+    MODE_FIXED = "fixed"
+    MODE_CHOICES = [(MODE_SELF, "学生自选"), (MODE_FIXED, "老师指定")]
+
     classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)
+    scope = models.CharField(max_length=8, choices=SCOPE_CHOICES, default=SCOPE_CLASS)
     title = models.CharField(max_length=100)
-    mode = models.CharField(max_length=12, choices=[("self", "学生自选"), ("fixed", "指定分组")])
-    names = models.JSONField(default=list)
+    mode = models.CharField(max_length=12, choices=MODE_CHOICES)
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     closed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["classroom"], condition=models.Q(active=True),
-                                              name="one_active_group_plan")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["classroom"], condition=models.Q(scope="class", active=True),
+                name="one_active_team_plan",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.classroom.short_prefix}:{self.title}"
 
 
-class GroupChoice(models.Model):
-    plan = models.ForeignKey(GroupPlan, on_delete=models.PROTECT)
-    student = models.ForeignKey(Student, on_delete=models.PROTECT)
-    group_name = models.CharField(max_length=64)
+class Team(models.Model):
+    """方案内的小组；sort 保留创建时的顺序。"""
+
+    plan = models.ForeignKey(TeamPlan, on_delete=models.PROTECT)
+    name = models.CharField(max_length=64)
+    sort = models.IntegerField(default=0)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["plan", "student"], name="one_choice_per_plan")]
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "name"], name="uniq_team_name_per_plan"),
+        ]
+        ordering = ["sort", "pk"]
+
+    def __str__(self):
+        return f"{self.plan.title}:{self.name}"
+
+
+class TeamMember(models.Model):
+    """组员：plan 为冗余字段，支撑“同一方案内一个学生只能在一个组”约束。"""
+
+    plan = models.ForeignKey(TeamPlan, on_delete=models.PROTECT)
+    team = models.ForeignKey(Team, on_delete=models.PROTECT)
+    membership = models.ForeignKey(Membership, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "membership"], name="uniq_teammember_per_plan"),
+        ]
+
+    def __str__(self):
+        return f"{self.plan_id}:{self.membership_id}"

@@ -18,9 +18,9 @@ from django.utils import timezone
 
 from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
 from apps.notices.models import Notice, NoticeRevision
-from apps.roster.models import ClassRole, Classroom, Membership
+from apps.roster.models import ClassRole, Classroom, Membership, Team, TeamMember
 from apps.roster.permissions import can_publish, is_monitor, managed_class_ids
-from apps.roster.selectors import class_teachers
+from apps.roster.selectors import active_class_plan, class_teachers, unassigned_members
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
@@ -342,6 +342,33 @@ def can_change_on_behalf(draft: AssistantDraft) -> bool:
     )
 
 
+AUDIENCE_QUESTION = "发给谁？"
+AUDIENCE_RETRY_MESSAGE = "请点下面的选项选择发送对象"
+
+
+def can_change_audience(draft: AssistantDraft) -> bool:
+    """确认卡片能否修改发送对象（6A REQ-C-01）：本班有 active 长期小组方案。
+
+    只读判定，供视图 _page/_editable_field 与 edit_field 共用，
+    保证“显示按钮”与“允许修改”判定同源。
+    """
+    return (
+        draft.status == AssistantDraft.STATUS_CONFIRMING
+        and active_class_plan(draft.classroom) is not None
+    )
+
+
+def _audience_choices(draft: AssistantDraft) -> list:
+    """发送对象快捷选项：全班 + 当前方案的各小组名。
+
+    方案已结束（confirm 复验被拦后退回追问）时只剩“全班”可选。
+    """
+    plan = active_class_plan(draft.classroom)
+    if plan is None:
+        return ["全班"]
+    return ["全班"] + [team.name for team in Team.objects.filter(plan=plan).order_by("sort", "pk")]
+
+
 def _ensure_on_behalf(draft: AssistantDraft, slots: dict) -> bool:
     """学委代发前置：确定代哪位老师；返回是否可以继续收集字段。
 
@@ -372,6 +399,14 @@ class _OnBehalfField:
 _ON_BEHALF_FIELD = _OnBehalfField()
 
 
+class _AudienceField:
+    key = "audience"
+    question = AUDIENCE_QUESTION
+
+
+_AUDIENCE_FIELD = _AudienceField()
+
+
 def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None,
          kind: str = "") -> AssistantTurn:
     """记一条对话消息；带快捷选项的消息默认 kind=ask，页面据此显示按钮。"""
@@ -391,6 +426,8 @@ def _asking_turn(draft: AssistantDraft, field) -> None:
     elif field.key == "on_behalf_of":
         teachers = class_teachers(draft.classroom)
         choices = [_teacher_choice_label(t, teachers) for t in teachers]
+    elif field.key == "audience":
+        choices = _audience_choices(draft)
     draft.asking = field.key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.save(update_fields=["asking", "status", "updated_at"])
@@ -745,6 +782,23 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
                  f"好的，将代{_display_name(teacher)}发布。")
             _advance(draft, now)
             return draft
+        if asking == "audience":
+            plan = active_class_plan(draft.classroom)
+            team = (
+                Team.objects.filter(plan=plan, name=text).first()
+                if plan is not None
+                else None
+            )
+            if text != "全班" and team is None:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, AUDIENCE_RETRY_MESSAGE,
+                     _audience_choices(draft))
+                return draft
+            slots["audience"] = "class" if text == "全班" else text
+            draft.slots = slots
+            draft.asking = ""
+            draft.save(update_fields=["slots", "asking", "updated_at"])
+            _advance(draft, now)
+            return draft
         elif asking == "due_at":
             if parsed_when is None:
                 _say(draft, AssistantTurn.ROLE_ASSISTANT, TIME_RETRY_MESSAGE,
@@ -830,6 +884,11 @@ def edit_field(draft: AssistantDraft, field: str, now: datetime | None = None) -
             raise FlowError("UNKNOWN_FIELD", "当前不能修改发布身份")
         _asking_turn(draft, _ON_BEHALF_FIELD)
         return draft
+    if field == "audience":
+        if not can_change_audience(draft):
+            raise FlowError("UNKNOWN_FIELD", "当前不能修改发送对象")
+        _asking_turn(draft, _AUDIENCE_FIELD)
+        return draft
     try:
         spec = field_of(draft.template, field)
     except KeyError:
@@ -845,6 +904,7 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
     返回 None 表示本次未发布。
     """
     now = now or timezone.now()
+    stale_audience = False
     with transaction.atomic():
         locked = AssistantDraft.objects.select_for_update().get(pk=draft.pk)
         if locked.status == AssistantDraft.STATUS_PUBLISHED:
@@ -902,50 +962,77 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             if on_behalf is None:
                 raise FlowError("INVALID_ON_BEHALF", "代发的老师不属于本班，请重新选择")
 
-        try:
-            notice = publish_notice(
+        # 6A REQ-C-02：发布前复验小组名确实存在于当前方案（防伪造）。
+        # 方案在卡片生成后被结束等情形：不发布，退回追问对象（REQ-C-06）；
+        # FlowError 在事务提交后抛出，保证退回追问的改动先落库。
+        audience = slots.get("audience") or "class"
+        audience_type = "class"
+        audience_label = ""
+        if audience != "class":
+            plan = active_class_plan(locked.classroom)
+            team = (
+                Team.objects.filter(plan=plan, name=audience).first()
+                if plan is not None
+                else None
+            )
+            if team is None:
+                slots.pop("audience", None)
+                locked.slots = slots
+                locked.save(update_fields=["slots", "updated_at"])
+                _asking_turn(locked, _AUDIENCE_FIELD)
+                stale_audience = True
+            else:
+                audience_type = "group"
+                audience_label = audience
+
+        if not stale_audience:
+            try:
+                notice = publish_notice(
+                    classroom=locked.classroom,
+                    author=user,
+                    item=PublishItem(
+                        title=slots["title"],
+                        audience_type=audience_type,
+                        audience_label=audience_label,
+                        due_at=due,
+                        remind_before_minutes=int(remind) if remind is not None else None,
+                        evidence=slots["title"],
+                    ),
+                    template=locked.template,
+                    details=details,
+                    on_behalf_of=on_behalf,
+                )
+            except PublishError as exc:
+                # REQ-B-03（原审查 B6）：发布失败转成对话内提示，不 500
+                raise FlowError("PUBLISH_FAILED", f"发布失败：{exc.message}") from exc
+            ChatMessage.objects.create(
                 classroom=locked.classroom,
                 author=user,
-                item=PublishItem(
-                    title=slots["title"],
-                    audience_type="class",
-                    audience_label="",
-                    due_at=due,
-                    remind_before_minutes=int(remind) if remind is not None else None,
-                    evidence=slots["title"],
-                ),
-                template=locked.template,
-                details=details,
-                on_behalf_of=on_behalf,
+                text=f"发布了通知：{slots['title']}",
+                notice=notice,
+                is_request=False,
+                request_id=uuid.uuid4(),
             )
-        except PublishError as exc:
-            # REQ-B-03（原审查 B6）：发布失败转成对话内提示，不 500
-            raise FlowError("PUBLISH_FAILED", f"发布失败：{exc.message}") from exc
-        ChatMessage.objects.create(
-            classroom=locked.classroom,
-            author=user,
-            text=f"发布了通知：{slots['title']}",
-            notice=notice,
-            is_request=False,
-            request_id=uuid.uuid4(),
-        )
-        locked.status = AssistantDraft.STATUS_PUBLISHED
-        locked.notice = notice
-        locked.asking = ""
-        locked.save(update_fields=["status", "notice", "asking", "updated_at"])
-        sent = _dm_count(notice)
-        remaining = [entry.get("title", "") for entry in (locked.queue or [])]
-        if remaining:
-            index = int(locked.slots.get("queue_index") or 1)
-            _say(locked, AssistantTurn.ROLE_ASSISTANT,
-                 f"已发布第 {index} 项，已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。"
-                 f"还有 {len(remaining)} 项：{'、'.join(remaining)}",
-                 list(QUEUE_NEXT_CHOICES), kind=AssistantTurn.KIND_PUBLISHED)
-        else:
-            _say(locked, AssistantTurn.ROLE_ASSISTANT,
-                 f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
-                 kind=AssistantTurn.KIND_PUBLISHED)
-        return ConfirmResult(notice, sent)
+            locked.status = AssistantDraft.STATUS_PUBLISHED
+            locked.notice = notice
+            locked.asking = ""
+            locked.save(update_fields=["status", "notice", "asking", "updated_at"])
+            sent = _dm_count(notice)
+            remaining = [entry.get("title", "") for entry in (locked.queue or [])]
+            if remaining:
+                index = int(locked.slots.get("queue_index") or 1)
+                _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                     f"已发布第 {index} 项，已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。"
+                     f"还有 {len(remaining)} 项：{'、'.join(remaining)}",
+                     list(QUEUE_NEXT_CHOICES), kind=AssistantTurn.KIND_PUBLISHED)
+            else:
+                _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                     f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
+                     kind=AssistantTurn.KIND_PUBLISHED)
+            return ConfirmResult(notice, sent)
+    if stale_audience:
+        raise FlowError("INVALID_AUDIENCE", "这个小组已经不存在，请重新选择对象")
+    return None
 
 
 def discard(draft: AssistantDraft) -> AssistantDraft:
@@ -1019,7 +1106,22 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     slots, filled = with_defaults(draft.template, draft.slots)
     classroom = draft.classroom
     audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
-    lines = [f"班级：{classroom.name}", f"对象：全班 {audience_count} 人", f"事项：{slots['title']}"]
+    audience_line = f"对象：全班 {audience_count} 人"
+    audience_name = slots.get("audience")
+    plan = active_class_plan(classroom)
+    unassigned_note = ""
+    if audience_name and audience_name != "class" and plan is not None:
+        team = Team.objects.filter(plan=plan, name=audience_name).first()
+        if team is not None:
+            team_count = TeamMember.objects.filter(team=team, membership__active=True).count()
+            audience_line = f"对象：{audience_name} {team_count} 人"
+            if plan.mode == "self":
+                unassigned_count = unassigned_members(plan).count()
+                if unassigned_count:
+                    unassigned_note = f"还有 {unassigned_count} 人没分组，不会收到这条通知"
+    lines = [f"班级：{classroom.name}", audience_line, f"事项：{slots['title']}"]
+    if unassigned_note:
+        lines.insert(2, unassigned_note)
     total = slots.get("queue_total")
     if total and int(total) > 1:
         index = int(slots.get("queue_index") or 1)

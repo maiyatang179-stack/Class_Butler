@@ -59,7 +59,7 @@ def revise_notice(
             remind_at=new_remind_at,
             revision_reason=changes.get("reason", ""),
             audience_snapshot=latest.audience_snapshot,
-            group_plan=latest.group_plan,
+            team_plan=latest.team_plan,
         )
         notice.current_revision = new_revision_no
         notice.save(update_fields=["current_revision", "updated_at"])

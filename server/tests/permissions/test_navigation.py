@@ -12,9 +12,16 @@ pytestmark = pytest.mark.django_db
 
 
 def _student(django_user_model, two_classes, username="nav-student"):
+    from apps.roster.models import Team, TeamMember, TeamPlan
+
     user = django_user_model.objects.create_user(username, password="pw")
     student = Student.objects.create(student_no=f"N{username[-4:]}", name=username, web_user=user)
-    Membership.objects.create(classroom=two_classes.class_a, student=student, group_key="第一组")
+    membership = Membership.objects.create(classroom=two_classes.class_a, student=student)
+    plan = TeamPlan.objects.create(
+        classroom=two_classes.class_a, title="导航方案", mode="self", active=True
+    )
+    team = Team.objects.create(plan=plan, name="第一组", sort=0)
+    TeamMember.objects.create(plan=plan, team=team, membership=membership)
     return user
 
 

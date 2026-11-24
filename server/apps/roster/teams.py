@@ -2,9 +2,14 @@
 
 统一入口 change_teams：锁班级行后按 action 分发；管理动作（create/
 assign/close）只允许老师与管理员，学委只读在 Http404 处拦截。
+6B：临时组队（scope=notice）的建方案、学生加入、随机补齐。
 """
 
+import math
+import random
+
 from django.db import transaction
+from django.db.models import Count
 from django.http import Http404
 from django.utils import timezone
 
@@ -99,3 +104,75 @@ def join_team(user, room, data) -> None:
     if team is None:
         raise ValueError("请选择本次方案中的小组。")
     TeamMember.objects.update_or_create(plan=plan, membership=member, defaults={"team": team})
+
+def create_temp_plan(classroom, title, team_size, mode, join_deadline=None) -> TeamPlan:
+    """6B：为一条通知创建临时组队方案（scope=notice）。
+
+    组数 = ceil(本班 active 人数 / team_size)，组名依次为“第1组”“第2组”……。
+    """
+    if mode not in (TeamPlan.MODE_SELF, TeamPlan.MODE_RANDOM):
+        raise ValueError("临时组队方式无效。")
+    if not isinstance(team_size, int) or isinstance(team_size, bool) or team_size < 1:
+        raise ValueError("每组人数应为正整数。")
+    member_count = Membership.objects.filter(classroom=classroom, active=True).count()
+    team_count = math.ceil(member_count / team_size) if member_count else 0
+    plan = TeamPlan.objects.create(
+        classroom=classroom,
+        scope=TeamPlan.SCOPE_NOTICE,
+        title=title,
+        mode=mode,
+        active=True,
+        team_size=team_size,
+        join_deadline=join_deadline,
+    )
+    Team.objects.bulk_create(
+        [Team(plan=plan, name=f"第{index}组", sort=index - 1) for index in range(1, team_count + 1)]
+    )
+    return plan
+
+
+def join_temp_team(user, plan, team_name) -> None:
+    """6B：学生加入临时组队的小组。
+
+    只能在学生自选模式、组队截止时间之前、且该组没满时加入。
+    """
+    if plan.mode != TeamPlan.MODE_SELF:
+        raise ValueError("本次组队由系统分配，不能自选。")
+    if plan.join_deadline is not None and timezone.now() > plan.join_deadline:
+        raise ValueError("组队时间已截止，不能再加入。")
+    member = Membership.objects.filter(
+        classroom=plan.classroom, student__web_user=user, active=True
+    ).first()
+    if member is None:
+        raise Http404
+    team = Team.objects.filter(plan=plan, name=team_name).first()
+    if team is None:
+        raise ValueError("请选择本次组队中的小组。")
+    if plan.team_size is not None and (
+        TeamMember.objects.filter(team=team).exclude(membership=member).count() >= plan.team_size
+    ):
+        raise ValueError("这个小组已经满了，请选别的组。")
+    TeamMember.objects.update_or_create(plan=plan, membership=member, defaults={"team": team})
+
+
+def random_fill(plan) -> int:
+    """6B：把还没分组的人随机放进没满的组，优先放人最少的组。
+
+    返回本次补齐的人数。
+    """
+    unassigned = list(
+        Membership.objects.filter(classroom=plan.classroom, active=True)
+        .exclude(pk__in=TeamMember.objects.filter(plan=plan).values("membership"))
+    )
+    random.shuffle(unassigned)
+    filled = 0
+    for member in unassigned:
+        teams = Team.objects.filter(plan=plan).annotate(member_count=Count("teammember"))
+        if plan.team_size is not None:
+            teams = teams.filter(member_count__lt=plan.team_size)
+        team = teams.order_by("member_count", "sort", "pk").first()
+        if team is None:
+            break
+        TeamMember.objects.create(plan=plan, team=team, membership=member)
+        filled += 1
+    return filled

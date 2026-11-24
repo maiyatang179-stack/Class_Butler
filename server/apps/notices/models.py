@@ -32,6 +32,10 @@ class Notice(models.Model):
         related_name="notices_on_behalf", verbose_name="代哪位老师发布",
     )
     teacher_seen_at = models.DateTimeField(null=True, blank=True, verbose_name="被代发老师知晓时间")
+    team_plan = models.ForeignKey(
+        "roster.TeamPlan", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="notices", verbose_name="这条通知用的组队方案",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

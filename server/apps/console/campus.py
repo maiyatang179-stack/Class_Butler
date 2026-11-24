@@ -1,4 +1,5 @@
 """网站班级会话、通知预览与学生收件箱。"""
+import re
 import uuid
 
 from django.conf import settings
@@ -17,6 +18,8 @@ from apps.roster.models import Classroom, Membership
 from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.workflows.class_dashboard import overdue_notices_for
 from apps.workflows.web_notices import current_revisions, personal, with_revision
+
+_DM_PREFIX_RE = re.compile(r"^【[^【】｜]+｜[^【】｜]+】")
 
 
 def home(user):
@@ -90,7 +93,10 @@ def receipt(request, pk):
 
 @login_required
 def assistant_inbox(request):
-    """班务助手私聊页：只显示当前用户的私聊，打开即全部标为已读。"""
+    """班务助手私聊页：只显示当前用户的私聊，打开即全部标为已读。
+
+    卡片第一行已显示班级与编号，正文去掉开头的“【班级｜编号】”前缀。
+    """
     if not Membership.objects.filter(student__web_user=request.user, active=True).exists():
         raise Http404
     now = timezone.now()
@@ -100,6 +106,8 @@ def assistant_inbox(request):
         .select_related("classroom", "notice", "assignment", "assignment__notice")
         .order_by("created_at")
     )
+    for message in messages:
+        message.plain_text = _DM_PREFIX_RE.sub("", message.text, count=1)
     return render(request, "console/assistant_inbox.html", {"messages": messages})
 
 

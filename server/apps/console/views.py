@@ -179,7 +179,8 @@ def notice_action(request, class_id, code):
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "cancel":
-        class_actions.cancel_notice(notice, actor=actor, actor_user=request.user)
+        if not class_actions.cancel_notice(notice, actor=actor, actor_user=request.user):
+            return render(request, "console/error.html", {"message": "通知已取消或已归档"}, status=409)
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "remind":

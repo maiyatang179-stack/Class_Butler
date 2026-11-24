@@ -13,12 +13,14 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
-from apps.notices.models import Notice
-from apps.roster.models import ClassRole, Membership
-from apps.roster.permissions import can_publish, managed_class_ids
+from apps.notices.models import Notice, NoticeRevision
+from apps.roster.models import ClassRole, Classroom, Membership
+from apps.roster.permissions import can_publish, is_monitor, managed_class_ids
+from apps.roster.selectors import class_teachers
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
@@ -286,39 +288,28 @@ def _needs(draft: AssistantDraft, field: str) -> bool:
 NO_TEACHER_MESSAGE = "本班还没有老师，请联系管理员"
 ON_BEHALF_QUESTION = "代哪位老师发布？"
 ON_BEHALF_RETRY_MESSAGE = "没有找到这位老师，请点下面的选项选择本班老师"
+ON_BEHALF_MISSING_MESSAGE = "请先选择代哪位老师发布"
 
 
 def _display_name(user) -> str:
     return (user.get_full_name() or user.username).strip()
 
 
-def _is_monitor(user, classroom) -> bool:
-    """学委身份：非管理员且在本班持有 monitor 角色（同班一人一角色）。"""
-    if user.is_superuser:
-        return False
-    return ClassRole.objects.filter(
-        classroom=classroom, web_user=user, role=ClassRole.ROLE_MONITOR
-    ).exists()
+def _teacher_choice_label(user, teachers) -> str:
+    """代发选项显示文字：出现同名老师时用“姓名（用户名）”区分（D-4）。"""
+    name = _display_name(user)
+    same_name = [t for t in teachers if _display_name(t) == name]
+    if len(same_name) > 1:
+        return f"{name}（{user.username}）"
+    return name
 
 
-def _class_teachers(classroom) -> list:
-    """本班老师用户列表（ClassRole role=teacher）。"""
-    return [
-        role.web_user
-        for role in ClassRole.objects.filter(
-            classroom=classroom, role=ClassRole.ROLE_TEACHER
-        ).select_related("web_user")
-    ]
-
-
-def _teacher_by_name(classroom, name: str):
-    """按姓名找本班老师；找不到返回 None（校验代发对象防伪造）。"""
-    matched = ClassRole.objects.filter(
-        classroom=classroom, role=ClassRole.ROLE_TEACHER
-    ).select_related("web_user")
-    for role in matched:
-        if _display_name(role.web_user) == name.strip():
-            return role.web_user
+def _teacher_by_label(classroom, label: str):
+    """按选项显示文字找回本班老师；找不到返回 None（防伪造）。"""
+    teachers = class_teachers(classroom)
+    for teacher in teachers:
+        if _teacher_choice_label(teacher, teachers) == label.strip():
+            return teacher
     return None
 
 
@@ -331,16 +322,36 @@ def _teacher_by_pk(classroom, pk: str):
         return None
 
 
+def _is_monitor_publisher(user, classroom) -> bool:
+    """学委代发判定（D-1）：管理员不走代发，权限判断用 permissions.is_monitor。"""
+    if user.is_superuser:
+        return False
+    return is_monitor(user, classroom)
+
+
+def can_change_on_behalf(draft: AssistantDraft) -> bool:
+    """确认卡片能否修改发布身份（D-3）：学委且本班老师多于 1 位。
+
+    只读判定，供视图 _page/_editable_field 与 edit_field 三处共用，
+    保证“显示按钮”与“允许修改”判定同源。
+    """
+    return (
+        draft.status == AssistantDraft.STATUS_CONFIRMING
+        and _is_monitor_publisher(draft.user, draft.classroom)
+        and len(class_teachers(draft.classroom)) > 1
+    )
+
+
 def _ensure_on_behalf(draft: AssistantDraft, slots: dict) -> bool:
     """学委代发前置：确定代哪位老师；返回是否可以继续收集字段。
 
     老师/管理员直接放行；学委则按本班老师人数自动选中、追问或禁止。
     """
-    if not _is_monitor(draft.user, draft.classroom):
+    if not _is_monitor_publisher(draft.user, draft.classroom):
         return True
     if slots.get("on_behalf_of"):
         return True
-    teachers = _class_teachers(draft.classroom)
+    teachers = class_teachers(draft.classroom)
     if not teachers:
         _say(draft, AssistantTurn.ROLE_ASSISTANT, NO_TEACHER_MESSAGE)
         return False
@@ -378,7 +389,8 @@ def _asking_turn(draft: AssistantDraft, field) -> None:
     elif field.key == "remind_before":
         choices = list(REMIND_CHOICES)
     elif field.key == "on_behalf_of":
-        choices = [_display_name(t) for t in _class_teachers(draft.classroom)]
+        teachers = class_teachers(draft.classroom)
+        choices = [_teacher_choice_label(t, teachers) for t in teachers]
     draft.asking = field.key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.save(update_fields=["asking", "status", "updated_at"])
@@ -405,7 +417,6 @@ def start_or_resume(user) -> AssistantDraft:
 
 
 def _first_classroom(class_ids):
-    from apps.roster.models import Classroom
 
     return Classroom.objects.filter(pk=next(iter(class_ids))).first()
 
@@ -695,10 +706,11 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
 
     if asking:
         if asking == "on_behalf_of":
-            teacher = _teacher_by_name(draft.classroom, text)
+            teacher = _teacher_by_label(draft.classroom, text)
             if teacher is None:
+                teachers = class_teachers(draft.classroom)
                 _say(draft, AssistantTurn.ROLE_ASSISTANT, ON_BEHALF_RETRY_MESSAGE,
-                     [_display_name(t) for t in _class_teachers(draft.classroom)])
+                     [_teacher_choice_label(t, teachers) for t in teachers])
                 return draft
             slots["on_behalf_of"] = str(teacher.pk)
             draft.slots = slots
@@ -781,10 +793,18 @@ def parse_remind(text: str) -> int | None:
 
 
 def edit_field(draft: AssistantDraft, field: str, now: datetime | None = None) -> AssistantDraft:
-    """确认卡片上点“修改某项”：回到 collecting，只追问这一项。"""
+    """确认卡片上点“修改某项”：回到 collecting，只追问这一项。
+
+    D-3：field 为 on_behalf_of 时重新追问代哪位老师发布（多老师学委）。
+    """
     now = now or timezone.now()
     if draft.status != AssistantDraft.STATUS_CONFIRMING:
         raise FlowError("NOT_CONFIRMING", "只有待确认的草稿才能修改")
+    if field == "on_behalf_of":
+        if not can_change_on_behalf(draft):
+            raise FlowError("UNKNOWN_FIELD", "当前不能修改发布身份")
+        _asking_turn(draft, _ON_BEHALF_FIELD)
+        return draft
     try:
         spec = field_of(draft.template, field)
     except KeyError:
@@ -809,6 +829,16 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
         if not can_publish(user, locked.classroom):
             raise FlowError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
 
+        # D-2：学委确认时缺代发身份（旧草稿/走到卡片后才成为学委）：
+        # 不发布，退回追问代哪位老师；本班无老师则提示后留在确认卡片。
+        if _is_monitor_publisher(user, locked.classroom) and not locked.slots.get("on_behalf_of"):
+            if not class_teachers(locked.classroom):
+                _say(locked, AssistantTurn.ROLE_ASSISTANT, NO_TEACHER_MESSAGE)
+                return None
+            _say(locked, AssistantTurn.ROLE_ASSISTANT, ON_BEHALF_MISSING_MESSAGE)
+            _asking_turn(locked, _ON_BEHALF_FIELD)
+            return None
+
         slots, _filled = with_defaults(locked.template, locked.slots)
         due = _load_due(slots)
         if due is not None and due <= now:
@@ -827,6 +857,9 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             remind = int(remind) or None
         details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
 
+        # D-6：查重前先锁班级（锁顺序与 publish_notice 一致：先草稿后班级），
+        # 防止两个人同时确认各发一条相同通知。
+        Classroom.objects.select_for_update().get(pk=locked.classroom_id)
         # REQ-B-02：confirm 时复检重复——卡片没提示过的新重复拦下，重新出带提示的卡片
         duplicate = _find_duplicate(locked.classroom, slots["title"], due)
         if duplicate is not None and slots.get("dup_warned") != duplicate.short_code:
@@ -1013,17 +1046,20 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
 def _find_duplicate(classroom, title: str, due):
     """查同班 active 通知里当前版本标题与截止时间均相同的（5B REQ-B-01）。
 
-    返回重复的 Notice（取最新一条），没有返回 None。
+    D-5：一条 JOIN 查询直接定位，返回最新的重复 Notice，没有返回 None。
     """
     if due is None:
         return None
-    notices = Notice.objects.filter(
-        classroom=classroom, status=Notice.STATUS_ACTIVE,
-    ).order_by("-created_at")
-    for notice in notices:
-        revision = notice.noticerevision_set.filter(
-            revision=notice.current_revision, title=title, due_at=due
-        ).first()
-        if revision is not None:
-            return notice
-    return None
+    revision = (
+        NoticeRevision.objects.filter(
+            notice__classroom=classroom,
+            notice__status=Notice.STATUS_ACTIVE,
+            revision=F("notice__current_revision"),
+            title=title,
+            due_at=due,
+        )
+        .select_related("notice")
+        .order_by("-notice__created_at")
+        .first()
+    )
+    return revision.notice if revision is not None else None

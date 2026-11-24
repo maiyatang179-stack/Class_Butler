@@ -6,13 +6,15 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.urls import reverse
 
-from apps.chat.models import DirectMessage
+from apps.chat.models import AssistantDraft, DirectMessage
 from apps.notices.models import Notice
 from apps.roster.models import ClassRole, Membership, Student
 from apps.workflows.assistant_flow import (
     FlowError,
     choose_template,
     confirm,
+    discard,
+    edit_field,
     handle_text,
     start_or_resume,
 )
@@ -186,6 +188,169 @@ def test_teacher_ack_card_lifecycle(two_classes, frozen_now, client, student_use
 
     client.force_login(two_classes.user_b)
     assert client.post(reverse("teacher-ack", args=[result.notice.pk])).status_code == 404, "其他老师不能点"
+
+
+def test_same_name_teachers_labeled_by_username(two_classes, frozen_now, second_teacher, django_user_model):
+    """D-4：同名老师选项显示“姓名（用户名）”，按文字找回；裸名歧义退回重问。"""
+    third = django_user_model.objects.create_user("teacher_third", password="pw")
+    third.first_name = "王"
+    third.save()
+    ClassRole.objects.create(classroom=two_classes.class_a, web_user=third, role=ClassRole.ROLE_TEACHER)
+
+    draft = start_or_resume(two_classes.teacher_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    assert draft.asking == "on_behalf_of"
+    asking_turn = draft.turns.filter(role="assistant", kind="ask").last()
+    assert asking_turn.choices == ["owner_a", "王（teacher_second）", "王（teacher_third）"], \
+        "同名老师选项应带用户名区分，不同名的照常只显示姓名"
+
+    draft = handle_text(draft, "王（teacher_third）", frozen_now)
+    assert draft.slots["on_behalf_of"] == str(third.pk), "按带用户名的文字应找回对应老师"
+    assert draft.asking == "title"
+
+    discard(draft)
+    draft = start_or_resume(two_classes.teacher_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    assert draft.asking == "on_behalf_of"
+    draft = handle_text(draft, "王", frozen_now)
+    assert draft.asking == "on_behalf_of", "裸名有歧义应继续追问"
+    assert "没有找到这位老师" in _last_text(draft)
+    asking_turn = draft.turns.filter(role="assistant", kind="ask").last()
+    assert "王（teacher_second）" in asking_turn.choices
+    assert "王（teacher_third）" in asking_turn.choices
+    assert not draft.slots.get("on_behalf_of"), "找不到老师不得写入"
+
+
+def test_confirm_missing_on_behalf_falls_back_to_ask(two_classes, frozen_now):
+    """D-2：confirm 时学委缺代发身份：不发布，退回追问代哪位老师，重选后闭环。"""
+    draft = start_or_resume(two_classes.teacher_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "交作业", frozen_now)
+    draft = handle_text(draft, "明天18点", frozen_now)
+    assert draft.status == "confirming"
+    draft.slots.pop("on_behalf_of")  # 模拟旧草稿/走到卡片后才成为学委
+    draft.save(update_fields=["slots"])
+
+    result = confirm(draft, two_classes.teacher_a, now=frozen_now)
+    assert result is None, "缺代发身份不得发布"
+    assert Notice.objects.count() == 0
+    draft.refresh_from_db()
+    assert draft.status == "collecting", "草稿应退回收集状态"
+    assert draft.asking == "on_behalf_of"
+    texts = [t.text for t in draft.turns.filter(role="assistant")]
+    assert "请先选择代哪位老师发布" in texts
+    asking_turn = draft.turns.filter(role="assistant", kind="ask").last()
+    assert asking_turn.text == "代哪位老师发布？"
+    assert "owner_a" in asking_turn.choices, "快捷选项应是本班老师"
+
+    draft = handle_text(draft, "owner_a", frozen_now)
+    assert draft.status == "confirming", "重选老师后回到确认卡片"
+    assert "发布身份：teacher_a代owner_a" in _last_text(draft)
+
+
+def test_confirm_monitor_without_teachers_blocked(two_classes, frozen_now, django_user_model):
+    """D-2：空班学委确认时缺代发身份：不发布，回复本班还没有老师。"""
+    from apps.roster import services as roster_services
+
+    empty = roster_services.create_classroom("空班", "EM")
+    monitor = django_user_model.objects.create_user("monitor_empty2", password="pw")
+    ClassRole.objects.create(classroom=empty, web_user=monitor, role=ClassRole.ROLE_MONITOR)
+    draft = AssistantDraft.objects.create(
+        user=monitor, classroom=empty, template="homework",
+        slots={
+            "title": "交作业",
+            "due_at": datetime(2026, 11, 28, 10, 0, tzinfo=ZoneInfo("UTC")).isoformat(),
+        },
+        status="confirming",
+    )
+    result = confirm(draft, monitor, now=frozen_now)
+    assert result is None
+    assert Notice.objects.count() == 0
+    assert "本班还没有老师，请联系管理员" in _last_text(draft)
+
+
+def test_edit_on_behalf_reasks_and_updates_card(two_classes, frozen_now, second_teacher):
+    """D-3：确认卡片“修改发布身份”：重新追问，换老师后卡片更新、发布按新老师。"""
+    draft = start_or_resume(two_classes.teacher_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "王", frozen_now)
+    draft = handle_text(draft, "交作业", frozen_now)
+    draft = handle_text(draft, "明天18点", frozen_now)
+    assert draft.status == "confirming"
+    assert "发布身份：teacher_a代王" in _last_text(draft)
+
+    draft = edit_field(draft, "on_behalf_of", frozen_now)
+    assert draft.status == "collecting"
+    assert draft.asking == "on_behalf_of"
+    asking_turn = draft.turns.filter(role="assistant", kind="ask").last()
+    assert asking_turn.text == "代哪位老师发布？"
+
+    draft = handle_text(draft, "owner_a", frozen_now)
+    assert draft.status == "confirming"
+    assert "发布身份：teacher_a代owner_a" in _last_text(draft), "卡片发布身份应更新为新老师"
+    result = confirm(draft, two_classes.teacher_a, now=frozen_now)
+    assert result is not None
+    assert result.notice.on_behalf_of == two_classes.user_a
+
+
+def test_edit_on_behalf_rejected_for_teacher_and_single_teacher(two_classes, frozen_now):
+    """D-3：老师与单老师班的学委不能修改发布身份。"""
+    draft = start_or_resume(two_classes.user_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "交作业", frozen_now)
+    draft = handle_text(draft, "明天18点", frozen_now)
+    assert draft.status == "confirming"
+    with pytest.raises(FlowError):
+        edit_field(draft, "on_behalf_of", frozen_now)
+
+    monitor_draft = start_or_resume(two_classes.teacher_a)
+    monitor_draft = choose_template(monitor_draft, "homework", frozen_now)
+    monitor_draft = handle_text(monitor_draft, "交作业", frozen_now)
+    monitor_draft = handle_text(monitor_draft, "明天18点", frozen_now)
+    assert monitor_draft.status == "confirming"
+    with pytest.raises(FlowError):
+        edit_field(monitor_draft, "on_behalf_of", frozen_now)
+
+
+def test_confirm_card_shows_edit_on_behalf_button(two_classes, frozen_now, client, second_teacher):
+    """D-3：多老师学委的确认卡片带“修改发布身份”按钮，老师的没有。"""
+    draft = start_or_resume(two_classes.teacher_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "王", frozen_now)
+    draft = handle_text(draft, "交作业", frozen_now)
+    draft = handle_text(draft, "明天18点", frozen_now)
+    assert draft.status == "confirming"
+    client.force_login(two_classes.teacher_a)
+    body = client.get(reverse("assistant-chat")).content.decode()
+    assert "修改发布身份" in body
+
+    teacher_draft = start_or_resume(two_classes.user_a)
+    teacher_draft = choose_template(teacher_draft, "homework", frozen_now)
+    teacher_draft = handle_text(teacher_draft, "交作业", frozen_now)
+    teacher_draft = handle_text(teacher_draft, "明天18点", frozen_now)
+    client.force_login(two_classes.user_a)
+    body = client.get(reverse("assistant-chat")).content.decode()
+    assert "修改发布身份" not in body
+
+
+def test_on_behalf_card_has_detail_link(two_classes, frozen_now, client, student_user):
+    """D-15：老师待办代发卡片带“查看详情 ›”链接；点知道了后卡片消失。"""
+    draft = start_or_resume(two_classes.teacher_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "交作业", frozen_now)
+    draft = handle_text(draft, "明天18点", frozen_now)
+    result = confirm(draft, two_classes.teacher_a, now=frozen_now)
+
+    client.force_login(two_classes.user_a)
+    body = client.get(reverse("my-tasks")).content.decode()
+    detail_url = reverse("console-notice-detail", args=[two_classes.class_a.pk, result.notice.short_code])
+    assert detail_url in body, "代发卡片应有指向通知详情页的链接"
+    assert "查看详情 ›" in body
+    assert "知道了" in body
+
+    client.post(reverse("teacher-ack", args=[result.notice.pk]))
+    body = client.get(reverse("my-tasks")).content.decode()
+    assert "teacher_a代您发布了" not in body, "点了知道了以后卡片消失"
 
 
 @pytest.fixture

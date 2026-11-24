@@ -64,7 +64,7 @@ document.getElementById('push-toggle').onclick=function(){devicePush(this.datase
 <h2>学委代发</h2>
 {% for n in on_behalf_rows %}<article class="card notice on-behalf-card"><span class="muted">{{ n.classroom.name }} · {{ n.short_code }}</span>
 <h2>{{ n.publisher_name }}代您发布了 {{ n.short_code }}：{{ n.current_title }}</h2>
-<div class="actions"><form method="post" action="{% url 'teacher-ack' n.pk %}">{% csrf_token %}
+<div class="actions"><a href="{% url 'console-notice-detail' n.classroom_id n.short_code %}">查看详情 ›</a><form method="post" action="{% url 'teacher-ack' n.pk %}">{% csrf_token %}
 <button class="btn" type="submit">知道了</button></form></div></article>
 {% endfor %}
 {% endif %}

@@ -1,6 +1,6 @@
 """5B 重复通知检查：卡片提示、仍要发布、confirm 复检、PublishError 兜底。"""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -165,3 +165,57 @@ def test_no_duplicate_when_title_differs(two_classes, frozen_now, student_user):
     card = draft.turns.filter(role="assistant", kind="card").last().text
     assert "⚠ 已有相同通知" not in card
     assert not draft.slots.get("dup_warned")
+
+def test_duplicate_returns_latest_notice(two_classes, frozen_now, student_user):
+    """D-5：同班有多条相同通知时，卡片提示的是最新创建的那条。"""
+    first = _publish_one(two_classes, frozen_now)
+    second = _publish_one(two_classes, frozen_now)
+    assert first.notice.short_code != second.notice.short_code
+    # 冻结时钟下两条通知 created_at 相同，手动把第一条挪早，保证排序确定
+    Notice.objects.filter(pk=first.notice.pk).update(created_at=_NOW - timedelta(days=1))
+
+    draft = start_or_resume(two_classes.user_a)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "交实验报告", frozen_now)
+    draft = handle_text(draft, "12月1日 18:00", frozen_now)
+    assert draft.status == "confirming"
+    card = draft.turns.filter(role="assistant", kind="card").last().text
+    assert "⚠ 已有相同通知" in card
+    assert second.notice.short_code in card, "应提示最新的那条"
+    assert first.notice.short_code not in card
+    assert draft.slots.get("dup_warned") == second.notice.short_code
+
+
+def test_concurrent_confirm_publishes_only_one(two_classes, frozen_now, student_user, django_user_model):
+    """D-6：两份相同内容的草稿先后确认：第二份被复检拦下，只发一条。
+
+    pytest-django 事务隔离下无法真线程并发，用“两份已就绪草稿顺序
+    确认”验证锁班级后查重的拦截行为。
+    """
+    from apps.roster.models import ClassRole
+
+    other = django_user_model.objects.create_user("teacher_dup2", password="pw")
+    ClassRole.objects.create(classroom=two_classes.class_a, web_user=other, role=ClassRole.ROLE_TEACHER)
+
+    def _ready_draft(user):
+        draft = start_or_resume(user)
+        draft = choose_template(draft, "homework", frozen_now)
+        draft = handle_text(draft, "交实验报告", frozen_now)
+        draft = handle_text(draft, "12月1日 18:00", frozen_now)
+        assert draft.status == "confirming"
+        card = draft.turns.filter(role="assistant", kind="card").last().text
+        assert "⚠ 已有相同通知" not in card, "此时班里还没有重复，卡片无提示"
+        return draft
+
+    d1 = _ready_draft(two_classes.user_a)
+    d2 = _ready_draft(other)
+
+    assert confirm(d1, two_classes.user_a, now=frozen_now) is not None
+    assert confirm(d2, other, now=frozen_now) is None, "第二份应被复检拦下"
+    assert Notice.objects.filter(
+        classroom=two_classes.class_a, status="active"
+    ).count() == 1, "相同内容只发一条"
+    d2.refresh_from_db()
+    assert d2.status == "confirming"
+    card = d2.turns.filter(role="assistant", kind="card").last().text
+    assert "⚠ 已有相同通知" in card, "被拦下后重新出带提示的卡片"

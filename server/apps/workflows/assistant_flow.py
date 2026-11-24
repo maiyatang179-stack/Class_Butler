@@ -15,6 +15,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
+from apps.notices.models import Notice
 from apps.roster.models import ClassRole, Membership
 from apps.roster.permissions import can_publish, managed_class_ids
 from apps.workflows.notice_templates import (
@@ -29,7 +30,7 @@ from apps.workflows.notice_templates import (
     time_label,
     with_defaults,
 )
-from apps.workflows.publish_notice import PublishItem, publish_notice
+from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
 
 DETAILS_FIELDS = ("location", "materials", "link", "submit_method")
 
@@ -622,6 +623,16 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             remind = int(remind) or None
         details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
 
+        # REQ-B-02：confirm 时复检重复——卡片没提示过的新重复拦下，重新出带提示的卡片
+        duplicate = _find_duplicate(locked.classroom, slots["title"], due)
+        if duplicate is not None and slots.get("dup_warned") != duplicate.short_code:
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 "确认前发现已有相同通知，请核对后再决定。",
+                 kind=AssistantTurn.KIND_REPLY)
+            _say(locked, AssistantTurn.ROLE_ASSISTANT,
+                 confirmation_card(locked, now), kind=AssistantTurn.KIND_CARD)
+            return None
+
         on_behalf = None
         teacher_pk = slots.get("on_behalf_of")
         if teacher_pk:
@@ -629,21 +640,25 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             if on_behalf is None:
                 raise FlowError("INVALID_ON_BEHALF", "代发的老师不属于本班，请重新选择")
 
-        notice = publish_notice(
-            classroom=locked.classroom,
-            author=user,
-            item=PublishItem(
-                title=slots["title"],
-                audience_type="class",
-                audience_label="",
-                due_at=due,
-                remind_before_minutes=int(remind) if remind is not None else None,
-                evidence=slots["title"],
-            ),
-            template=locked.template,
-            details=details,
-            on_behalf_of=on_behalf,
-        )
+        try:
+            notice = publish_notice(
+                classroom=locked.classroom,
+                author=user,
+                item=PublishItem(
+                    title=slots["title"],
+                    audience_type="class",
+                    audience_label="",
+                    due_at=due,
+                    remind_before_minutes=int(remind) if remind is not None else None,
+                    evidence=slots["title"],
+                ),
+                template=locked.template,
+                details=details,
+                on_behalf_of=on_behalf,
+            )
+        except PublishError as exc:
+            # REQ-B-03（原审查 B6）：发布失败转成对话内提示，不 500
+            raise FlowError("PUBLISH_FAILED", f"发布失败：{exc.message}") from exc
         ChatMessage.objects.create(
             classroom=locked.classroom,
             author=user,
@@ -763,5 +778,33 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
             lines.append(f"提醒：{remind_text(effective, draft.template)}{suffix}")
     elif remind is not None:
         lines.append(f"提醒：{remind_text(int(remind), draft.template)}")
-    lines.append("确认无误请点“确认发布”。")
+    duplicate = _find_duplicate(classroom, slots["title"], due)
+    warned = duplicate.short_code if duplicate is not None else ""
+    if draft.slots.get("dup_warned") != warned:
+        draft.slots = dict(draft.slots, dup_warned=warned)
+        draft.save(update_fields=["slots", "updated_at"])
+    if duplicate is not None:
+        lines.insert(0, f"⚠ 已有相同通知 {duplicate.short_code}，确认后会再发一次")
+        lines.append("确认无误请点“仍要发布”。")
+    else:
+        lines.append("确认无误请点“确认发布”。")
     return "\n".join(lines)
+
+
+def _find_duplicate(classroom, title: str, due):
+    """查同班 active 通知里当前版本标题与截止时间均相同的（5B REQ-B-01）。
+
+    返回重复的 Notice（取最新一条），没有返回 None。
+    """
+    if due is None:
+        return None
+    notices = Notice.objects.filter(
+        classroom=classroom, status=Notice.STATUS_ACTIVE,
+    ).order_by("-created_at")
+    for notice in notices:
+        revision = notice.noticerevision_set.filter(
+            revision=notice.current_revision, title=title, due_at=due
+        ).first()
+        if revision is not None:
+            return notice
+    return None

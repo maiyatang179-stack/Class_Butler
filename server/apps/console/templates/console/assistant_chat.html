@@ -36,7 +36,7 @@
 <div class="confirm-actions">
 <form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
 <input type="hidden" name="action" value="confirm"><input type="hidden" name="request_id" value="{{ request_id }}">
-<button class="btn" type="submit">确认发布</button></form>
+<button class="btn" type="submit">{% if draft.slots.dup_warned %}仍要发布{% else %}确认发布{% endif %}</button></form>
 {% for key, label in editable %}
 <form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
 <input type="hidden" name="action" value="edit"><input type="hidden" name="request_id" value="{{ request_id }}">

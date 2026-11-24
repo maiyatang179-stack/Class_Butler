@@ -36,18 +36,26 @@ TIME_RETRY_MESSAGE = "没看懂这个时间，请写成'11月26日 18:00'或点�
 PAST_TIME_MESSAGE = "这个时间已经过去了，请重新输入"
 CONFIRMING_GUIDE_MESSAGE = "必填项已齐，请在上方确认卡片里发布，或点“修改…”调整某一项。"
 
-_ABS_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：点](\d{1,2})?分?")
+_MERIDIEM = r"(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)"
+_MINUTE = r"(半|一刻|三刻|\d{1,2})?分?"
+
+_ABS_RE = re.compile(
+    r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE
+)
 _REL_RE = re.compile(
-    r"(今天|今晚|明天|明晚|明日|后天)\s*(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)?\s*(\d{1,2})[:：点](\d{1,2})?分?"
+    r"(今天|今晚|明天|明晚|明日|后天)\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE
 )
 _WEEK_RE = re.compile(
-    r"(下)?(本|这)?周([一二三四五六日天])\s*(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)?\s*(\d{1,2})[:：点](\d{1,2})?分?"
+    r"(下)?(本|这)?周([一二三四五六日天])\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE
 )
-_TIME_ONLY_RE = re.compile(r"(?<![\d年月日周])(\d{1,2})[:：点](\d{1,2})?分?")
+_TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE)
+_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE)
 _LOCATION_RE = re.compile(
     r"(?:到|在)([^，。,；、\s]{1,24}?)(?=集合|上课|开会|报到|参加|考试|签到|领取|培训|活动|讨论|集合完)"
 )
 _AFTERNOON_WORDS = ("午后", "下午", "傍晚", "晚上", "晚", "中午")
+_EVENING_WORDS = ("晚", "晚上", "傍晚", "今晚", "明晚")
+_DAY_OFFSETS = {"今天": 0, "今晚": 0, "明天": 1, "明晚": 1, "明日": 1, "后天": 2}
 
 
 class FlowError(Exception):
@@ -82,56 +90,106 @@ def _load_due(slots: dict) -> datetime | None:
     return datetime.fromisoformat(raw)
 
 
-def _apply_meridiem(hour: int, word: str | None) -> int:
-    if word in _AFTERNOON_WORDS and hour < 12:
-        return hour + 12
-    return hour
+def _minute_value(raw: str | None) -> int | None:
+    """分钟解析：支持数字、半（30）、一刻（15）、三刻（45）；越界返回 None。"""
+    if raw is None or raw == "":
+        return 0
+    table = {"半": 30, "一刻": 15, "三刻": 45}
+    if raw in table:
+        return table[raw]
+    minute = int(raw)
+    return minute if 0 <= minute <= 59 else None
+
+
+def _adjust_hour(hour: int, meridiem: str | None, evening: bool = False) -> tuple[int, int] | None:
+    """统一上下午换算，返回 (小时, 顺延天数)；越界返回 None。
+
+    24 点和晚上 12 点按次日 0 点；“点”后跟 25 点、60 分这类越界值不算时间。
+    """
+    if hour == 24:
+        return 0, 1
+    is_evening = evening or meridiem in _EVENING_WORDS
+    if hour == 12 and is_evening:
+        return 0, 1
+    if (meridiem in _AFTERNOON_WORDS or evening) and 0 < hour < 12:
+        hour += 12
+    if hour > 23:
+        return None
+    return hour, 0
 
 
 def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
-    """规则解析中文时间表达式，返回 UTC 时间；解析不出返回 None。"""
+    """规则解析中文时间表达式，返回 UTC 时间；解析不出或越界返回 None。"""
     text = text.strip()
     tz = ZoneInfo(tz_name)
     local_now = now.astimezone(tz)
 
     match = _ABS_RE.search(text)
     if match:
-        year, month, day, hour, minute = [int(x or 0) for x in match.groups()]
+        year, month, day, meridiem, hour, minute_raw = match.groups()
+        minute = _minute_value(minute_raw)
+        adjusted = _adjust_hour(int(hour), meridiem)
+        if minute is None or adjusted is None or not 1 <= int(month) <= 12 or not 1 <= int(day) <= 31:
+            return None
+        hour, extra_days = adjusted
         try:
-            due = datetime(year or local_now.year, month, day, hour, minute, tzinfo=tz)
+            due = datetime(int(year or local_now.year), int(month), int(day), hour, minute, tzinfo=tz)
         except ValueError:
             return None
+        due += timedelta(days=extra_days)
+        if year is None and due <= now:
+            due = due.replace(year=due.year + 1)
         return _utc(due)
 
     match = _REL_RE.search(text)
     if match:
-        day_word, meridiem, hour, minute = match.groups()
-        hour = _apply_meridiem(int(hour), meridiem)
-        if day_word in ("今晚", "明晚") and hour < 12:
-            hour += 12
-        offset = {"今天": 0, "今晚": 0, "明天": 1, "明晚": 1, "明日": 1, "后天": 2}[day_word]
-        due = local_now.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0) + timedelta(days=offset)
+        day_word, meridiem, hour, minute_raw = match.groups()
+        minute = _minute_value(minute_raw)
+        adjusted = _adjust_hour(int(hour), meridiem, evening=day_word in ("今晚", "明晚"))
+        if minute is None or adjusted is None:
+            return None
+        hour, extra_days = adjusted
+        offset = _DAY_OFFSETS[day_word] + extra_days
+        due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=offset)
         return _utc(due)
 
     match = _WEEK_RE.search(text)
     if match:
-        next_week, _scope, weekday, meridiem, hour, minute = match.groups()
-        hour = _apply_meridiem(int(hour), meridiem)
+        next_week, _scope, weekday, meridiem, hour, minute_raw = match.groups()
+        minute = _minute_value(minute_raw)
+        adjusted = _adjust_hour(int(hour), meridiem)
+        if minute is None or adjusted is None:
+            return None
+        hour, extra_days = adjusted
         target_wd = WEEKDAY_NAMES[f"周{weekday}"]
-        days_ahead = (target_wd - local_now.weekday()) % 7
-        if days_ahead == 0 and (local_now.hour, local_now.minute) >= (hour, int(minute or 0)):
-            days_ahead = 7
         if next_week:
-            days_ahead += 7
-        due = local_now.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0) + timedelta(days=days_ahead)
+            days_ahead = (7 - local_now.weekday()) + target_wd
+        else:
+            days_ahead = (target_wd - local_now.weekday()) % 7
+            if days_ahead == 0 and (local_now.hour, local_now.minute) >= (hour, minute):
+                days_ahead = 7
+        days_ahead += extra_days
+        due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=days_ahead)
         return _utc(due)
 
-    match = _TIME_ONLY_RE.search(text)
+    match = _TIME_ONLY_MER_RE.search(text)
     if match:
-        hour, minute = match.groups()
-        due = local_now.replace(hour=int(hour), minute=int(minute or 0), second=0, microsecond=0)
-        return _utc(due)
-    return None
+        meridiem, hour, minute_raw = match.groups()
+        hour, minute_raw, meridiem = int(hour), minute_raw, meridiem
+    else:
+        match = _TIME_ONLY_RE.search(text)
+        if not match:
+            return None
+        hour, minute_raw, meridiem = int(match.group(1)), match.group(2), None
+    minute = _minute_value(minute_raw)
+    adjusted = _adjust_hour(hour, meridiem)
+    if minute is None or adjusted is None:
+        return None
+    hour, extra_days = adjusted
+    due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=extra_days)
+    if due <= local_now:
+        due += timedelta(days=1)
+    return _utc(due)
 
 
 def extract_location(text: str) -> str:
@@ -143,7 +201,7 @@ def extract_location(text: str) -> str:
 def extract_title(text: str) -> str:
     """去掉时间与地点短语后剩余部分作为事项标题。"""
     cleaned = text
-    for pattern in (_ABS_RE, _REL_RE, _WEEK_RE):
+    for pattern in (_ABS_RE, _REL_RE, _WEEK_RE, _TIME_ONLY_MER_RE, _TIME_ONLY_RE):
         cleaned = pattern.sub("", cleaned)
     cleaned = _LOCATION_RE.sub("", cleaned)
     return cleaned.strip(" ，。,；;、")

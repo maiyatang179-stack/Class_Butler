@@ -1,6 +1,7 @@
 """班务助手对话流程：猜模板、逐项追问、时间校验、确认发布。"""
 
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.utils import timezone as djtz
@@ -16,6 +17,12 @@ from apps.workflows.assistant_flow import (
     edit_field,
     handle_text,
     start_or_resume,
+)
+from apps.workflows.assistant_flow import (
+    extract_title as _extract_title,
+)
+from apps.workflows.assistant_flow import (
+    parse_when as _parse_when,
 )
 
 pytestmark = pytest.mark.django_db
@@ -106,10 +113,20 @@ def test_past_time_is_rejected(two_classes, frozen_now):
     draft = _start(two_classes, frozen_now)
     draft = choose_template(draft, "other", frozen_now)
     draft = handle_text(draft, "运动会", frozen_now)
-    draft = handle_text(draft, "11月1日 8:00", frozen_now)
+    draft = handle_text(draft, "2026年11月1日 8:00", frozen_now)
     assert draft.status == AssistantDraft.STATUS_COLLECTING
     assert draft.asking == "due_at"
     assert "这个时间已经过去了" in _last_assistant_text(draft)
+
+
+def test_no_year_past_date_rolls_to_next_year(two_classes, frozen_now):
+    """A-14：没写年份且日期已过时算明年，不算过去。"""
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "运动会", frozen_now)
+    draft = handle_text(draft, "1月5日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["due_at"].startswith("2027-01-05")
 
 
 def test_edit_field_returns_to_collecting_for_one_field(two_classes, frozen_now):
@@ -211,3 +228,51 @@ def test_reminder_before_past_dropped(two_classes, frozen_now, student_user):
     result = confirm(draft, two_classes.user_a)
     revision = result.notice.noticerevision_set.get(revision=1)
     assert revision.remind_at is None
+
+
+_TZ = "Asia/Shanghai"
+_NOW_TUE = datetime(2026, 11, 24, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+
+PARSE_CASES = [
+    ("下周一 9点", datetime(2026, 11, 30, 9, 0)),
+    ("本周五 18:00", datetime(2026, 11, 27, 18, 0)),
+    ("后天上午10点半", datetime(2026, 11, 26, 10, 30)),
+    ("明天下午3点一刻", datetime(2026, 11, 25, 15, 15)),
+    ("明天下午3点三刻", datetime(2026, 11, 25, 15, 45)),
+    ("明天24点", datetime(2026, 11, 26, 0, 0)),
+    ("今晚12点", datetime(2026, 11, 25, 0, 0)),
+    ("明天25点", None),
+    ("8点60", None),
+    ("晚上8点前交", datetime(2026, 11, 24, 20, 0)),
+    ("8点", datetime(2026, 11, 25, 8, 0)),
+    ("注意以下3点", None),
+    ("点名", None),
+    ("1月5日 18:00", datetime(2027, 1, 5, 18, 0)),
+    ("2026年1月5日 18:00", datetime(2026, 1, 5, 18, 0)),
+]
+
+
+@pytest.mark.parametrize("text,expected", PARSE_CASES)
+def test_parse_when_table(text, expected):
+    parsed = _parse_when(text, _NOW_TUE, _TZ)
+    if expected is None:
+        assert parsed is None, f"{text} 不应被解析为时间"
+    else:
+        assert parsed is not None, f"{text} 应被解析为时间"
+        local = _local(parsed)
+        assert (local.year, local.month, local.day, local.hour, local.minute) == (
+            expected.year, expected.month, expected.day, expected.hour, expected.minute
+        ), f"{text} 解析为 {local}，应为 {expected}"
+
+
+def _local(dt):
+    return dt.astimezone(ZoneInfo("Asia/Shanghai"))
+
+
+def test_extract_title_leaves_no_time_debris():
+    assert _extract_title("后天上午10点半集合") == "集合"
+    assert _extract_title("明天下午3点一刻交材料") == "交材料"
+    assert _extract_title("晚上8点前交") == "前交"
+    assert "半" not in _extract_title("后天上午10点半集合")
+    assert "点名" == _extract_title("点名")

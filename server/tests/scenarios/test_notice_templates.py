@@ -116,7 +116,7 @@ def test_guess_template_negative_cases():
     assert guess_template("收拾教室") == "other"
     assert guess_template("确认收到通知") == "other"
     assert guess_template("收看讲座") == "other"
-    assert guess_template("班会记录") == "other"
+    assert guess_template("记录本整理") == "other"
 
 
 def test_time_label_by_template():

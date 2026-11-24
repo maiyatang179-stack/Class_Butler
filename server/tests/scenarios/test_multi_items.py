@@ -1,6 +1,7 @@
 """5B 一次发多个事项：AI 返回多项时逐个确认、放弃、过期时间追问。"""
 
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -157,3 +158,46 @@ def test_more_than_five_items_capped(two_classes, frozen_now, student_user, monk
     assert len(draft.queue) == 4, "只保留前 5 项（第 1 项 + queue 4 项）"
     texts = [t.text for t in draft.turns.filter(role="assistant")]
     assert any("一次最多 5 项" in text for text in texts)
+
+
+def test_queue_items_use_own_template_and_ai_time(two_classes, frozen_now, student_user, monkeypatch):
+    """D-9/D-10/D-12：两项各自按标题猜模板、时间以 AI 为准、新草稿带 ai_used。"""
+    items = [
+        _schema_item("交作业", "2026-11-27T18:00:00+08:00", "交作业"),  # 周五
+        _schema_item("开班会", "2026-11-25T15:00:00+08:00", "开班会", location="教1-222"),
+    ]
+    _install_fake(monkeypatch, items)
+    text = "周五交作业，明天下午3点到教1-222开班会"
+    draft = start_or_resume(two_classes.user_a)
+    draft = handle_text(draft, text, frozen_now, ai_items=prefetch_ai(two_classes.user_a, text, frozen_now))
+
+    # 第 1 项：交作业模板，时间是周五 11-27（不是明天 15:00）
+    assert draft.template == "homework", "第 1 项按自己的标题用交作业模板"
+    due = datetime.fromisoformat(draft.slots["due_at"])
+    local = due.astimezone(ZoneInfo("Asia/Shanghai"))
+    assert (local.month, local.day, local.hour, local.minute) == (11, 27, 18, 0), \
+        "第 1 项时间以 AI 为准（周五 18:00），不能是明天 15:00"
+    assert draft.slots["title"] == "交作业"
+    assert draft.slots.get("ai_used") is True
+
+    r1 = confirm(draft, two_classes.user_a, now=frozen_now)
+    assert r1 is not None
+
+    # 第 2 项：开班会用集合模板，地点教1-222，卡片和私聊写“开始”
+    draft2 = answer_choice(draft, "继续下一项", frozen_now)
+    assert draft2.template == "gathering", "第 2 项按自己的标题用集合模板"
+    assert draft2.slots["title"] == "开班会"
+    assert draft2.slots["location"] == "教1-222"
+    assert draft2.slots.get("ai_used") is True, "队列开出的草稿统一带 ai_used（D-12）"
+    card = draft2.turns.filter(role="assistant", kind="card").last().text
+    assert "开始：" in card, "集合卡片写“开始”"
+    assert "地点：教1-222" in card
+    assert "（部分内容由 AI 识别，请核对）" in card, "D-12：队列草稿卡片带 AI 注记"
+
+    r2 = confirm(draft2, two_classes.user_a, now=frozen_now)
+    assert r2 is not None
+    revision = r2.notice.noticerevision_set.get(revision=1)
+    assert revision.details["location"] == "教1-222"
+    dm_text = r2.notice.direct_messages.filter(kind="new").first().text
+    assert "开始" in dm_text, "私聊写“开始”"
+    assert "地点：教1-222" in dm_text

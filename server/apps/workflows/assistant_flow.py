@@ -500,18 +500,12 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
         return []
     try:
         from apps.interpretation.providers.http_model import get_provider
-        from apps.interpretation.schemas import ExtractRequest, validate_result
+        from apps.interpretation.schemas import ExtractRequest
 
         request = ExtractRequest(
             text=text, sent_at=now, timezone=draft.classroom.timezone, known_groups=[],
         )
-        raw = get_provider().extract(request)
-        try:
-            result = validate_result(request, raw)
-        except Exception:
-            if raw.intent != "publish" or not raw.items:
-                return []
-            result = raw
+        result = get_provider().extract(request)
     except Exception as exc:
         logger.warning("AI 提取失败 classroom=%s error=%s", draft.classroom_id, type(exc).__name__)
         return []
@@ -519,14 +513,22 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
         return []
     items = []
     for item in result.items:
+        # D-11：逐项校验证据与地点是否出现在原文里，不合格的项丢掉；
+        # 时间已过去的项保留（由合并层/追问处理）；提醒来不及的丢提醒留项。
         if not item.evidence or item.evidence not in text:
             continue
+        if item.location and item.location not in text:
+            continue
+        remind = item.remind_before_minutes
+        if remind is not None and item.due_at is not None:
+            if (item.due_at - timedelta(minutes=remind)) <= now:
+                remind = None
         items.append({
             "title": item.title,
             "due_at": item.due_at,
-            "remind_before": item.remind_before_minutes,
+            "remind_before": remind,
             "submit_method": item.submission_method,
-            "location": item.location if item.location and item.location in text else None,
+            "location": item.location,
         })
     return items
 
@@ -566,31 +568,49 @@ def _merge_one_ai_item(draft: AssistantDraft, slots: dict, ai_item: dict, now: d
 
 def _merge_ai_fields(draft: AssistantDraft, slots: dict, ai_items: list[dict], now: datetime,
                      is_new_input: bool) -> None:
-    """规则字段优先，AI 只补规则没提取到的（REQ-C-03）。
+    """合并 AI 预取结果与规则提取（REQ-C-03 / D-10）。
 
-    ai_items 由视图在事务外用 prefetch_ai 预取（D-7），此处不再发网络
-    请求。AI 返回 2 个以上事项时启用队列（REQ-D-01）：第 1 项合并进
-    slots，其余存进 draft.queue 逐个处理，最多 5 项。
+    ai_items 由视图在事务外用 prefetch_ai 预取（D-7），此处不发网络
+    请求。单项时规则字段优先、AI 只补缺；AI 返回 2 个以上事项时启用
+    队列（REQ-D-01），所有项的事项、时间、地点以 AI 为准，规则提取的
+    结果不再合并进去（D-10）：AI 某项缺字段照常追问。
     """
     if not is_new_input or not ai_items:
         return
-    used = _merge_one_ai_item(draft, slots, ai_items[0], now)
     if len(ai_items) > 1:
-        # 多事项：规则的整句 title 是伪提取，让位给 AI 的分项 title（REQ-D-01）
-        if ai_items[0].get("title"):
-            slots["title"] = ai_items[0]["title"]
-            used = True
+        slots["title"] = ai_items[0].get("title") or slots.get("title") or ""
+        ai_due = ai_items[0].get("due_at")
+        if isinstance(ai_due, str):
+            ai_due = datetime.fromisoformat(ai_due)
+        if ai_due is not None and ai_due > now:
+            slots["due_at"] = _iso(ai_due)
+        elif ai_due is not None:
+            slots["due_at"] = ""
+        ai_location = ai_items[0].get("location")
+        if ai_location and _needs(draft, "location"):
+            slots["location"] = ai_location
+        if ai_items[0].get("remind_before") is not None:
+            slots["remind_before"] = ai_items[0]["remind_before"]
+        if ai_items[0].get("submit_method"):
+            slots["submit_method"] = ai_items[0]["submit_method"]
         draft.queue = [_queue_entry(item) for item in ai_items[1:MAX_QUEUE_ITEMS]]
         slots["queue_total"] = len(ai_items)
         slots["queue_index"] = 1
+        slots["ai_used"] = True
         if len(ai_items) > MAX_QUEUE_ITEMS:
             _say(draft, AssistantTurn.ROLE_ASSISTANT, TOO_MANY_ITEMS_MESSAGE)
+        return
+    used = _merge_one_ai_item(draft, slots, ai_items[0], now)
     if used:
         slots["ai_used"] = True
 
 
 def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDraft:
-    """用 queue 里的下一项开一份新草稿，从该项提取到的字段开始（REQ-D-04）。"""
+    """用 queue 里的下一项开一份新草稿，从该项提取到的字段开始（REQ-D-04）。
+
+    D-9：每项按自己的事项标题用 guess_template 判断模板，不沿用上一项。
+    D-12：队列开出的草稿统一设 ai_used=True。
+    """
     queue = [entry for entry in (draft.queue or [])]
     if not queue:
         return draft
@@ -618,9 +638,11 @@ def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDra
     index = int(old.slots.get("queue_index") or 1) + 1
     slots["queue_total"] = total
     slots["queue_index"] = index
+    slots["ai_used"] = True
 
+    template = guess_template(entry.get("title") or "")
     new_draft = AssistantDraft.objects.create(
-        user=old.user, classroom=old.classroom, template=old.template,
+        user=old.user, classroom=old.classroom, template=template,
         slots=slots, queue=queue[1:],
     )
     _say(new_draft, AssistantTurn.ROLE_ASSISTANT, f"接下来是第 {index}/{total} 项。")
@@ -649,7 +671,11 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
 
     is_new_input = not draft.template and not draft.asking
     if not draft.template:
-        key = guess_template(text)
+        # D-9：多事项时第 1 项按 AI 事项标题猜模板；单项/无 AI 按整句猜
+        multi_first_title = ""
+        if ai_items and len(ai_items) > 1 and ai_items[0].get("title"):
+            multi_first_title = ai_items[0]["title"]
+        key = guess_template(multi_first_title or text)
         draft.template = key
         draft.save(update_fields=["template", "updated_at"])
         _say(draft, AssistantTurn.ROLE_ASSISTANT, f"看起来是「{TEMPLATES[key].label}」，按这个模板继续。")

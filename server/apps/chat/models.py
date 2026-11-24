@@ -8,6 +8,8 @@ KIND_CHOICES = [
     ("remind", "提醒"),
 ]
 
+ASSISTANT_OPEN_STATUSES = ["collecting", "confirming"]
+
 
 class ChatMessage(models.Model):
     classroom = models.ForeignKey("roster.Classroom", on_delete=models.CASCADE)
@@ -25,6 +27,59 @@ class ChatMessage(models.Model):
         db_table = "console_chatmessage"
         constraints = [models.UniqueConstraint(fields=["author", "request_id"], name="unique_chat_submission")]
         indexes = [models.Index(fields=["classroom", "id"])]
+
+class AssistantDraft(models.Model):
+    """班务助手对话草稿：从逐项追问到确认发布的一次对话全过程。"""
+
+    STATUS_COLLECTING = "collecting"
+    STATUS_CONFIRMING = "confirming"
+    STATUS_PUBLISHED = "published"
+    STATUS_DISCARDED = "discarded"
+    STATUS_CHOICES = [
+        (STATUS_COLLECTING, "追问中"),
+        (STATUS_CONFIRMING, "待确认"),
+        (STATUS_PUBLISHED, "已发布"),
+        (STATUS_DISCARDED, "已放弃"),
+    ]
+
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="assistant_drafts")
+    classroom = models.ForeignKey("roster.Classroom", null=True, blank=True, on_delete=models.PROTECT)
+    template = models.CharField(max_length=16, blank=True, default="")
+    slots = models.JSONField(default=dict)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_COLLECTING)
+    asking = models.CharField(max_length=32, blank=True, default="")
+    notice = models.ForeignKey("notices.Notice", null=True, blank=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(status__in=ASSISTANT_OPEN_STATUSES),
+                name="uniq_one_open_assistant_draft_per_user",
+            )
+        ]
+        indexes = [models.Index(fields=["user", "status"])]
+
+
+class AssistantTurn(models.Model):
+    """助手对话的一条消息：用户输入或助手追问/卡片。"""
+
+    ROLE_USER = "user"
+    ROLE_ASSISTANT = "assistant"
+    ROLE_CHOICES = [(ROLE_USER, "用户"), (ROLE_ASSISTANT, "助手")]
+
+    draft = models.ForeignKey(AssistantDraft, on_delete=models.CASCADE, related_name="turns")
+    role = models.CharField(max_length=9, choices=ROLE_CHOICES)
+    text = models.TextField()
+    choices = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["draft", "id"])]
+
 
 class DirectMessage(models.Model):
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="direct_messages")

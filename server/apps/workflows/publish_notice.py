@@ -26,6 +26,7 @@ class PublishItem:
     due_at: object
     remind_before_minutes: int | None
     evidence: str
+    location: str | None = None
 
 
 def publish_notice(*, classroom: Classroom, author, item: PublishItem,
@@ -69,6 +70,9 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
         remind_at = None
         if item.remind_before_minutes:
             remind_at = item.due_at - timedelta(minutes=item.remind_before_minutes)
+        details = dict(details or {})
+        if item.location:
+            details.setdefault("location", item.location)
         NoticeRevision.objects.create(
             notice=notice,
             revision=1,
@@ -76,7 +80,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
             source_excerpt=item.evidence,
             due_at=item.due_at,
             remind_at=remind_at,
-            details=details or {},
+            details=details,
             group_plan=group_plan if item.audience_type == "group" else None,
             audience_snapshot=[
                 {"student_id": str(m.student_id), "student_no": m.student.student_no, "group_key": m.group_key}

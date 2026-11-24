@@ -46,7 +46,7 @@ _REMIND_RE = re.compile(r"^(?:提前)?(\d{1,3})(小时|分钟|天)$")
 
 _MERIDIEM = r"(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)"
 _MINUTE = r"(半|一刻|三刻|\d{1,2})?分?"
-_BEFORE = r"(?:之前|以前|前)?"
+_BEFORE = r"\s*(?:之前|以前|前)?"
 
 _ABS_RE = re.compile(
     r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
@@ -58,8 +58,8 @@ _WEEK_RE = re.compile(
     r"(下)?(本|这)?周([一二三四五六日天])\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
 )
 _TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
-_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
-_ABS_DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日" + _BEFORE)
+_TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + r"\s*" + _BEFORE)
+_ABS_DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _BEFORE)
 _REL_DATE_RE = re.compile(r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
 _WEEK_DATE_RE = re.compile(r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
 DATE_ONLY_PATTERNS = (_ABS_DATE_RE, _REL_DATE_RE, _WEEK_DATE_RE)
@@ -460,8 +460,69 @@ def _keep_extracted(draft: AssistantDraft, slots: dict, title_candidate: str, lo
         slots["location"] = location
 
 
+def _ai_extract(text: str, draft: AssistantDraft, now: datetime) -> dict | None:
+    """AI 提取一句话通知字段；未配置/出错/校验失败时静默返回 None。
+
+    只在用户输入一句新的通知时由 handle_text 调用（5B REQ-C-01/02），
+    回答追问不调用。返回可合并进 slots 的字段字典。
+    """
+    try:
+        from apps.interpretation.providers.http_model import get_provider
+        from apps.interpretation.schemas import ExtractRequest, validate_result
+
+        request = ExtractRequest(
+            text=text, sent_at=now, timezone=draft.classroom.timezone, known_groups=[],
+        )
+        result = validate_result(request, get_provider().extract(request))
+    except Exception:
+        return None
+    if result.intent != "publish" or not result.items:
+        return None
+    item = result.items[0]
+    return {
+        "title": item.title,
+        "due_at": item.due_at,
+        "remind_before": item.remind_before_minutes,
+        "submit_method": item.submission_method,
+        "location": item.location if item.location and item.location in text else None,
+    }
+
+
+def _merge_ai_fields(draft: AssistantDraft, slots: dict, text: str, now: datetime,
+                     is_new_input: bool) -> None:
+    """规则字段优先，AI 只补规则没提取到的（REQ-C-03）；AI 的过去时间不采用。"""
+    if not is_new_input:
+        return
+    ai_item = _ai_extract(text, draft, now)
+    if ai_item is None:
+        return
+    used = False
+    if not slots.get("title") and ai_item.get("title"):
+        slots["title"] = ai_item["title"]
+        used = True
+    ai_due = ai_item.get("due_at")
+    if not slots.get("due_at") and ai_due is not None and ai_due > now:
+        slots["due_at"] = _iso(ai_due)
+        used = True
+    if slots.get("remind_before") in (None, "") and ai_item.get("remind_before") is not None:
+        slots["remind_before"] = ai_item["remind_before"]
+        used = True
+    if not slots.get("submit_method") and ai_item.get("submit_method"):
+        slots["submit_method"] = ai_item["submit_method"]
+        used = True
+    if not slots.get("location") and _needs(draft, "location") and ai_item.get("location"):
+        slots["location"] = ai_item["location"]
+        used = True
+    if used:
+        slots["ai_used"] = True
+
+
 def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -> AssistantDraft:
-    """用户输入文字：先当作当前追问字段的答案，再按规则提取补齐其余缺项。"""
+    """用户输入文字：先当作当前追问字段的答案，再按规则提取补齐其余缺项。
+
+    一句新的通知（未选模板且不在追问中）会先走规则提取，再用 AI 补
+    规则没提取到的字段（5B REQ-C-03）；AI 不可用时静默退回纯规则。
+    """
     now = now or timezone.now()
     text = text.strip()
     if not text:
@@ -473,6 +534,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
         _say(draft, AssistantTurn.ROLE_ASSISTANT, "请先选择要在哪个班发通知。")
         return draft
 
+    is_new_input = not draft.template and not draft.asking
     if not draft.template:
         key = guess_template(text)
         draft.template = key
@@ -551,6 +613,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
         slots["location"] = location
     if title_candidate and not slots.get("title"):
         slots["title"] = title_candidate
+    _merge_ai_fields(draft, slots, text, now, is_new_input)
 
     draft.slots = slots
     draft.asking = asking
@@ -788,6 +851,8 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
         lines.append("确认无误请点“仍要发布”。")
     else:
         lines.append("确认无误请点“确认发布”。")
+    if draft.slots.get("ai_used"):
+        lines.append("（部分内容由 AI 识别，请核对）")
     return "\n".join(lines)
 
 

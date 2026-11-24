@@ -11,6 +11,19 @@ KIND_CHOICES = [
 ASSISTANT_OPEN_STATUSES = ["collecting", "confirming"]
 
 
+class AssistantRequest(models.Model):
+    """助手页面已处理的表单提交：按 (用户, request_id) 去重防双击。"""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "request_id"], name="uniq_assistant_request")
+        ]
+
+
 class ChatMessage(models.Model):
     classroom = models.ForeignKey("roster.Classroom", on_delete=models.CASCADE)
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)

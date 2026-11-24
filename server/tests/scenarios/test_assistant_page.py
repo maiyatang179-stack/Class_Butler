@@ -1,0 +1,155 @@
+"""助手对话窗口页面：入口权限、渲染结构、POST 表单与防重复提交。"""
+
+import pytest
+from django.urls import reverse
+
+from apps.chat.models import AssistantDraft, AssistantTurn
+from apps.roster.models import Membership, Student
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def student_user(two_classes, django_user_model):
+    user = django_user_model.objects.create_user("stu_page", password="pw")
+    student = Student.objects.create(student_no="S400", name="页面学生", web_user=user)
+    Membership.objects.create(classroom=two_classes.class_a, student=student)
+    return user
+
+
+def test_assistant_page_renders_for_manager(two_classes, client):
+    client.force_login(two_classes.user_a)
+    resp = client.get(reverse("assistant-chat"))
+    assert resp.status_code == 200
+    body = resp.content.decode()
+    assert "班务助手" in body
+    assert "交作业" in body and "集合/活动" in body and "考试" in body
+    assert 'name="request_id"' in body
+    assert 'name="csrfmiddlewaretoken"' in body
+
+
+def test_assistant_page_404_without_any_class(two_classes, client, django_user_model):
+    nobody = django_user_model.objects.create_user("nobody", password="pw")
+    client.force_login(nobody)
+    resp = client.get(reverse("assistant-chat"))
+    assert resp.status_code == 404
+
+
+def test_template_button_starts_draft(two_classes, client):
+    client.force_login(two_classes.user_a)
+    resp = client.post(reverse("assistant-chat"), {
+        "action": "template", "key": "homework", "request_id": "11111111-1111-1111-1111-111111111111",
+    })
+    assert resp.status_code == 302
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.template == "homework"
+    assert draft.asking == "title"
+
+
+def test_text_post_fills_slots(two_classes, client):
+    client.force_login(two_classes.user_a)
+    resp = client.post(reverse("assistant-chat"), {
+        "action": "text", "text": "明晚8点到教1-222集合上课",
+        "request_id": "22222222-2222-2222-2222-222222222222",
+    })
+    assert resp.status_code == 302
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.template == "gathering"
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    body = client.get(reverse("assistant-chat")).content.decode()
+    assert "确认发布" in body
+    assert "放弃" in body
+    assert "修改" in body
+
+
+def test_duplicate_request_id_only_applies_once(two_classes, client):
+    client.force_login(two_classes.user_a)
+    payload = {"action": "template", "key": "exam",
+               "request_id": "33333333-3333-3333-3333-333333333333"}
+    first = client.post(reverse("assistant-chat"), payload)
+    assert first.status_code == 302
+    payload2 = {"action": "template", "key": "other",
+                "request_id": "33333333-3333-3333-3333-333333333333"}
+    second = client.post(reverse("assistant-chat"), payload2)
+    assert second.status_code == 302
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.template == "exam", "重复 request_id 的第二次提交不得生效"
+
+
+def test_manager_home_redirects_to_assistant(two_classes, client):
+    client.force_login(two_classes.user_a)
+    resp = client.get("/")
+    assert resp.status_code == 302
+    assert resp["Location"] == reverse("assistant-chat")
+
+
+def test_student_home_still_tasks(two_classes, client, student_user):
+    client.force_login(student_user)
+    resp = client.get("/")
+    assert resp.status_code == 302
+    assert resp["Location"] == reverse("my-tasks")
+
+
+def test_assistant_page_in_room_state(two_classes, client):
+    client.force_login(two_classes.user_a)
+    body = client.get(reverse("assistant-chat")).content.decode()
+    assert "in-room" in body, "助手页手机端应与群聊一致隐藏底部标签栏"
+    assert 'href="/tasks/"' in body, "左上角返回按钮应回到待办"
+
+
+def test_class_switch_discards_open_draft(two_classes, client):
+    from apps.roster.models import ClassRole
+
+    ClassRole.objects.create(
+        classroom=two_classes.class_b, web_user=two_classes.user_a, role=ClassRole.ROLE_TEACHER
+    )
+    client.force_login(two_classes.user_a)
+    client.post(reverse("assistant-chat"), {
+        "action": "template", "key": "homework", "request_id": "44444444-4444-4444-4444-444444444444",
+    })
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.template == "homework"
+    client.post(reverse("assistant-chat"), {
+        "action": "class", "class_id": str(two_classes.class_b.pk),
+        "request_id": "55555555-5555-5555-5555-555555555555",
+    })
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_DISCARDED
+    fresh = AssistantDraft.objects.filter(
+        user=two_classes.user_a, status=AssistantDraft.STATUS_COLLECTING
+    ).get()
+    assert fresh.classroom == two_classes.class_b
+
+
+def test_class_switch_rejects_foreign_class(two_classes, client):
+    client.force_login(two_classes.user_a)
+    resp = client.post(reverse("assistant-chat"), {
+        "action": "class", "class_id": str(two_classes.class_b.pk),
+        "request_id": "66666666-6666-6666-6666-666666666666",
+    })
+    assert resp.status_code == 404
+    assert not AssistantDraft.objects.filter(
+        user=two_classes.user_a, classroom=two_classes.class_b
+    ).exists(), "不得切换到不属于自己的班"
+
+
+def test_choice_post_uses_quick_option(two_classes, client):
+    client.force_login(two_classes.user_a)
+    client.post(reverse("assistant-chat"), {
+        "action": "template", "key": "other", "request_id": "77777777-7777-7777-7777-777777777777",
+    })
+    client.post(reverse("assistant-chat"), {
+        "action": "text", "text": "运动会",
+        "request_id": "88888888-8888-8888-8888-888888888888",
+    })
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.asking == "due_at"
+    turn = draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).last()
+    assert turn.choices
+    client.post(reverse("assistant-chat"), {
+        "action": "choice", "value": turn.choices[0],
+        "request_id": "99999999-9999-9999-9999-999999999999",
+    })
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots.get("due_at")

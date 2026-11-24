@@ -2,11 +2,12 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{% if classroom %}{{ classroom.name }} · {% endif %}{{ workspace_label }} · 班务助手</title>
 <style>{% include "console/chat.css" %}</style></head>
-<body><main class="messenger {% if request.resolver_match.url_name == "class-chat" or request.resolver_match.url_name == "assistant-inbox" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
+<body><main class="messenger {% if request.resolver_match.url_name == "class-chat" or request.resolver_match.url_name == "assistant-inbox" or request.resolver_match.url_name == "assistant-chat" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
 <nav class="rail" aria-label="主要导航">
 <span class="identity" title="{{ user.get_full_name|default:user.username }}">{{ user.get_full_name|default:user.username|slice:":1" }}</span>
 <a class="{% if workspace_section == "tasks" %}active{% endif %}" href="{% url 'my-tasks' %}" title="待办"><i class="task-icon">✓</i><span>待办</span></a>
 <a class="{% if workspace_section == "chat" %}active{% endif %}" href="{% url 'chat-list' %}" aria-label="消息" title="消息"><i class="chat-icon"></i><span>消息</span></a>
+{% if nav_can_manage %}<a class="{% if workspace_section == "assistant" %}active{% endif %}" href="{% url 'assistant-chat' %}" title="助手"><i class="bot-icon">✦</i><span>助手</span></a>{% endif %}
 <a class="{% if workspace_section == "classes" %}active{% endif %}" href="{% if nav_is_student_view %}{% url 'my-classes' %}{% else %}{% url 'console-overview' %}{% endif %}" title="班级"><i class="class-icon">▦</i><span>班级</span></a>
 <form class="rail-logout" method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button title="退出账号">退出</button></form></nav>
 {% if workspace_section == "chat" %}

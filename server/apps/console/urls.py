@@ -1,6 +1,6 @@
 from django.urls import path
 
-from apps.console import ai_settings, campus, groups, reminders, views
+from apps.console import ai_settings, assistant_window, campus, groups, reminders, views
 
 urlpatterns = [
     path("classes/<uuid:class_id>/groups/", groups.group_page, name="class-groups"),
@@ -12,6 +12,7 @@ urlpatterns = [
     path("tasks/<uuid:pk>/receipt/", campus.receipt, name="task-receipt"),
     path("chats/", campus.rooms, name="chat-list"),
     path("messages/assistant/", campus.assistant_inbox, name="assistant-inbox"),
+    path("assistant/", assistant_window.assistant_chat, name="assistant-chat"),
 
     path("my-classes/", campus.my_classes, name="my-classes"),
     path("chats/<uuid:class_id>/", campus.chat, name="class-chat"),

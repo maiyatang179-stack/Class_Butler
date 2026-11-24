@@ -25,7 +25,8 @@ from apps.workflows.web_notices import current_revisions, personal, preview, wit
 
 
 def home(user):
-    return redirect("console-overview" if manages_any_class(user) else "my-tasks")
+    """登录后的首页：能管理班级的人进入助手对话窗口，学生进待办。"""
+    return redirect("assistant-chat" if manages_any_class(user) else "my-tasks")
 
 
 def visible_rooms(user):

@@ -67,3 +67,25 @@ body{font-size:16px;background:#f4f4f4}
 .dm-foot .tag-muted{color:#657269;font-size:13px}
 .dm-foot .btn{border:1px solid #d7e5da;border-radius:6px;background:#e2eee4;color:#166c43;padding:6px 12px;font-size:14px}
 .dm-foot .btn-light{background:#fff}
+/* 班务助手对话窗口 */
+.bot-icon{display:block;width:24px;height:20px;font-style:normal;font-size:18px;line-height:20px;text-align:center}
+.class-switch{display:flex;align-items:center;gap:8px}
+.class-switch select{max-width:40vw;border:1px solid #bdcbc1;border-radius:6px;padding:4px 8px;background:#fff}
+.current-class{color:#657269;font-size:14px}
+.template-row{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+.template-row form{flex:none}
+.template-btn{white-space:nowrap;padding:6px 12px}
+.choice-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.choice-row .btn{background:#e2eee4}
+.confirm-card{margin-top:6px}
+.confirm-card .confirm-actions{display:flex;flex-wrap:wrap;gap:8px}
+.confirm-card .btn{background:#e2eee4;border:1px solid #d7e5da}
+.confirm-card .btn:first-child{background:#3f8265;color:#fff;border-color:#3f8265}
+.published-link{margin-top:6px}
+.published-link a{color:#267448;font-size:14px}
+.assistant-window .composer{display:grid;gap:8px}
+@media(max-width:700px){
+ .template-row{padding:2px 0 6px}
+ .template-btn{padding:5px 10px;font-size:13px}
+ .class-switch select{max-width:34vw}
+}

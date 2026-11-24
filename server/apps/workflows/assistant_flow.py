@@ -217,7 +217,10 @@ def _needs(draft: AssistantDraft, field: str) -> bool:
 
 
 def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None,
-         kind: str = AssistantTurn.KIND_REPLY) -> AssistantTurn:
+         kind: str = "") -> AssistantTurn:
+    """记一条对话消息；带快捷选项的消息默认 kind=ask，页面据此显示按钮。"""
+    if not kind:
+        kind = AssistantTurn.KIND_ASK if choices else AssistantTurn.KIND_REPLY
     return AssistantTurn.objects.create(
         draft=draft, role=role, text=text, choices=choices or [], kind=kind
     )

@@ -284,3 +284,61 @@ def test_400_request_not_consumed_same_request_id(two_classes, client):
     assert resp.status_code == 302
     draft = AssistantDraft.objects.get(user=two_classes.user_a)
     assert draft.slots.get("title") == "提交实验报告", "同一 request_id 的正常提交应被处理"
+
+
+def test_past_time_shows_quick_choices_and_restart(two_classes, client, monkeypatch):
+    """B-1/B-2：过去时间重新追问显示快捷选项，追问中有“重新开始”按钮。"""
+    from datetime import UTC, datetime
+
+    import django.utils.timezone as djtz
+
+    now = datetime(2026, 11, 24, 14, 0, tzinfo=UTC)  # 北京时间 22:00
+    monkeypatch.setattr(djtz, "now", lambda: now)
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+
+    client.post(assistant, {
+        "action": "text", "text": "今天早上7点交实验报告",
+        "request_id": "ffff0000-0000-0000-0000-000000000001",
+    })
+    body = client.get(assistant).content.decode()
+    assert "这个时间已经过去了" in body
+    assert "明天 18:00" in body, "过去时间重新追问应显示快捷选项按钮"
+    assert "今天 18:00" in body
+    assert "重新开始" in body, "追问过程中应有“重新开始”按钮"
+    assert "放弃</button>" not in body, "确认卡片上的“放弃”按钮应删除"
+
+    client.post(assistant, {
+        "action": "text", "text": "看不懂的时间",
+        "request_id": "ffff0000-0000-0000-0000-000000000002",
+    })
+    body = client.get(assistant).content.decode()
+    assert "没看懂这个时间" in body
+    assert "明天 18:00" in body, "时间没看懂重新追问时快捷选项依然可见"
+
+
+def test_restart_button_discards_open_draft(two_classes, client):
+    """B-1：标题栏“重新开始”执行 discard，之后可开始新草稿。"""
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "text", "text": "提交实验报告",
+        "request_id": "ffff0001-0000-0000-0000-000000000001",
+    })
+    draft = AssistantDraft.objects.filter(user=two_classes.user_a).order_by("-pk").first()
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+
+    client.post(assistant, {
+        "action": "discard", "request_id": "ffff0001-0000-0000-0000-000000000002",
+    })
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_DISCARDED
+
+    client.post(assistant, {
+        "action": "text", "text": "交作业",
+        "request_id": "ffff0001-0000-0000-0000-000000000003",
+    })
+    fresh = AssistantDraft.objects.filter(
+        user=two_classes.user_a, status=AssistantDraft.STATUS_COLLECTING
+    ).order_by("-pk").first()
+    assert fresh.pk != draft.pk, "放弃后可以开始新草稿"

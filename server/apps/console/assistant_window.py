@@ -163,7 +163,6 @@ def _page(request):
     classes = list(Classroom.objects.filter(pk__in=managed_class_ids(user)).order_by("name", "pk"))
     editable = []
     confirm_turn = None
-    asking_turn = None
     published_turn = None
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
         confirm_turn = draft.turns.filter(
@@ -173,10 +172,6 @@ def _page(request):
         for key in EDITABLE_FIELDS:
             if key in template_fields:
                 editable.append((key, field_of(draft.template, key).label))
-    if draft.asking:
-        asking_turn = draft.turns.filter(
-            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK
-        ).last()
     if draft.status == AssistantDraft.STATUS_PUBLISHED:
         published_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_PUBLISHED
@@ -192,7 +187,6 @@ def _page(request):
             "classroom": draft.classroom,
             "editable": editable,
             "confirm_turn": confirm_turn,
-            "asking_turn": asking_turn,
             "published_turn": published_turn,
             "request_id": uuid.uuid4(),
         },

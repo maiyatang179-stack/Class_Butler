@@ -19,11 +19,12 @@ from apps.roster.models import Membership
 from apps.roster.permissions import can_publish, managed_class_ids
 from apps.workflows.notice_templates import (
     TEMPLATES,
-    describe_default,
     due_at_choices,
     field_of,
     guess_template,
     next_missing,
+    remind_text,
+    time_label,
     with_defaults,
 )
 from apps.workflows.publish_notice import PublishItem, publish_notice
@@ -439,7 +440,7 @@ def _advance(draft: AssistantDraft, now: datetime) -> None:
 
 
 def confirmation_card(draft: AssistantDraft) -> str:
-    """确认卡片文案：班级、对象、事项、时间、地点、材料、链接与默认值提示。"""
+    """确认卡片文案：班级、对象、事项、时间、地点、材料、链接与提醒。"""
     slots, filled = with_defaults(draft.template, draft.slots)
     classroom = draft.classroom
     audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
@@ -447,24 +448,15 @@ def confirmation_card(draft: AssistantDraft) -> str:
     due = _load_due(slots)
     if due is not None:
         local = _local(due, classroom.timezone)
-        lines.append(f"时间：{local.month}月{local.day}日 {local.hour:02d}:{local.minute:02d}")
+        lines.append(f"{time_label(draft.template)}：{local.month}月{local.day}日 {local.hour:02d}:{local.minute:02d}")
     labels = {"location": "地点", "materials": "材料", "link": "链接", "submit_method": "提交方式"}
     for key, label in labels.items():
         if slots.get(key):
             lines.append(f"{label}：{slots[key]}")
     remind = slots.get("remind_before")
     if remind is not None:
-        lines.append(f"提醒时间：{_remind_text(int(remind))}")
-    default_notes = [describe_default(f) for f in filled]
-    if default_notes:
-        lines.append("已按默认设置：" + "、".join(default_notes))
+        defaulted = any(f.key == "remind_before" for f in filled)
+        suffix = "（默认）" if defaulted and int(remind) else ""
+        lines.append(f"提醒：{remind_text(int(remind), draft.template)}{suffix}")
     lines.append("确认无误请点“确认发布”。")
     return "\n".join(lines)
-
-
-def _remind_text(minutes: int) -> str:
-    if minutes % 1440 == 0:
-        return f"截止前 {minutes // 1440} 天"
-    if minutes % 60 == 0:
-        return f"截止前 {minutes // 60} 小时"
-    return f"截止前 {minutes} 分钟"

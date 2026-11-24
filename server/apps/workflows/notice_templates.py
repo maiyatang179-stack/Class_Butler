@@ -95,12 +95,14 @@ AUDIENCE_DEFAULT = ("class", "")
 
 DUE_AT_CHOICE_LABELS = ("今天 18:00", "明天 18:00", "本周五 18:00")
 
+TIME_LABELS = {"gathering": "开始", "exam": "考试"}
+
 KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("homework", ("作业", "提交")),
-    ("gathering", ("集合", "活动", "开会")),
-    ("materials", ("收", "缴", "材料")),
     ("signup", ("报名", "问卷")),
     ("exam", ("考试",)),
+    ("materials", ("收集", "收取", "缴费", "交钱", "班费", "材料")),
+    ("gathering", ("集合", "活动", "开会")),
+    ("homework", ("作业", "提交")),
 )
 
 
@@ -110,6 +112,23 @@ def get_template(key: str) -> TemplateSpec:
 
 def template_buttons() -> list[tuple[str, str]]:
     return [(spec.key, spec.label) for spec in TEMPLATES.values()]
+
+
+def time_label(template: str) -> str:
+    """按模板返回时间的叫法：集合用“开始”、考试用“考试”、其余“截止”。"""
+    return TIME_LABELS.get(template, "截止")
+
+
+def remind_text(minutes: int, template: str) -> str:
+    """提醒换算成文字；minutes 为 0 表示不提醒。"""
+    if not minutes:
+        return "不提醒"
+    label = time_label(template)
+    if minutes % 1440 == 0:
+        return f"{label}前 {minutes // 1440} 天"
+    if minutes % 60 == 0:
+        return f"{label}前 {minutes // 60} 小时"
+    return f"{label}前 {minutes} 分钟"
 
 
 def field_of(template: str, key: str) -> FieldSpec:
@@ -137,17 +156,6 @@ def with_defaults(template: str, slots: dict) -> tuple[dict, list[FieldSpec]]:
             filled.append(f)
     return merged, filled
 
-
-def describe_default(field: FieldSpec) -> str:
-    """默认值在确认卡片上的提示文案，如“提醒 = 截止前 2 小时”。"""
-    minutes = field.default
-    if minutes % 1440 == 0:
-        text = f"截止前 {minutes // 1440} 天"
-    elif minutes % 60 == 0:
-        text = f"截止前 {minutes // 60} 小时"
-    else:
-        text = f"截止前 {minutes} 分钟"
-    return f"{field.label} = {text}"
 
 
 def due_at_choices(now: datetime, tz_name: str) -> list[tuple[str, datetime]]:

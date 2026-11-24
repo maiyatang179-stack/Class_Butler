@@ -96,7 +96,8 @@ def test_follow_ups_ask_one_field_at_a_time_in_order(two_classes, frozen_now):
     assert draft.status == AssistantDraft.STATUS_CONFIRMING
     card = _last_assistant_text(draft)
     assert "事项：提交实训报告" in card
-    assert "已按默认设置：提醒 = 截止前 2 小时" in card
+    assert "提醒：截止前 2 小时（默认）" in card
+    assert "已按默认设置" not in card, "A-20：提醒只显示一行"
 
 
 def test_unparsable_time_asks_same_field_again(two_classes, frozen_now):

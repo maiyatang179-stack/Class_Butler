@@ -102,11 +102,39 @@ def test_guess_template_keywords():
         "填问卷": "signup",
         "期中考试": "exam",
         "通知家长开会": "gathering",
+        "提交活动报名表": "signup",
+        "活动报名": "signup",
+        "缴费说明": "materials",
+        "交钱买班服": "materials",
     }
     for text, expected in cases.items():
         assert guess_template(text) == expected, text
 
 
-def test_guess_template_falls_back_to_other():
-    assert guess_template("随便说点什么") == "other"
-    assert guess_template("") == "other"
+def test_guess_template_negative_cases():
+    """A-1/A-17：单字“收/缴”去掉后，收拾、收到、收看不再误判为收材料。"""
+    assert guess_template("收拾教室") == "other"
+    assert guess_template("确认收到通知") == "other"
+    assert guess_template("收看讲座") == "other"
+    assert guess_template("班会记录") == "other"
+
+
+def test_time_label_by_template():
+    from apps.workflows.notice_templates import time_label
+
+    assert time_label("gathering") == "开始"
+    assert time_label("exam") == "考试"
+    assert time_label("homework") == "截止"
+    assert time_label("materials") == "截止"
+    assert time_label("signup") == "截止"
+    assert time_label("other") == "截止"
+
+
+def test_remind_text_uses_time_label():
+    from apps.workflows.notice_templates import remind_text
+
+    assert remind_text(120, "homework") == "截止前 2 小时"
+    assert remind_text(60, "gathering") == "开始前 1 小时"
+    assert remind_text(1440, "exam") == "考试前 1 天"
+    assert remind_text(0, "homework") == "不提醒"
+    assert remind_text(90, "homework") == "截止前 90 分钟"

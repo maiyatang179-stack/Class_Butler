@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from apps.chat.models import DirectMessage
 from apps.notices.models import NoticeRevision
+from apps.workflows.notice_templates import time_label
 
 
 @dataclass
@@ -33,7 +34,7 @@ def _revision_text(notice) -> str:
         parts.append(f"{revision.title}。")
     else:
         local = _format_local(revision.due_at, notice.classroom.timezone)
-        parts.append(f"{revision.title}，截止 {local}。")
+        parts.append(f"{revision.title}，{time_label(notice.template)} {local}。")
     details = revision.details or {}
     if details.get("location"):
         parts.append(f"地点：{details['location']}")
@@ -41,6 +42,8 @@ def _revision_text(notice) -> str:
         parts.append(f"需带：{details['materials']}")
     if details.get("link"):
         parts.append(f"链接：{details['link']}")
+    if details.get("submit_method"):
+        parts.append(f"提交方式：{details['submit_method']}")
     return "\n".join(parts)
 
 

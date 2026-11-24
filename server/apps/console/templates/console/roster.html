@@ -13,7 +13,7 @@
     <tr><th>学号</th><th>姓名</th><th>教学小组</th><th>网站账号</th></tr>
     {% for m in memberships %}
     <tr>
-      <td>{{ m.student.student_no }}</td><td>{{ m.student.name }}</td><td>{{ m.group_key }}</td>
+      <td>{{ m.student.student_no }}</td><td>{{ m.student.name }}</td><td>{{ m.team_name }}</td>
       <td>{{ m.student.web_user.username|default:"待管理员关联" }}</td>
     </tr>
     {% endfor %}

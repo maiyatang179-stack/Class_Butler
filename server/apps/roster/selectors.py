@@ -37,3 +37,32 @@ def class_teachers(classroom) -> list:
             classroom=classroom, role=ClassRole.ROLE_TEACHER
         ).select_related("web_user")
     ]
+
+def active_class_plan(classroom):
+    """当前生效的长期小组方案（scope=class 且 active），没有返回 None。"""
+    from apps.roster.models import TeamPlan
+
+    return TeamPlan.objects.filter(classroom=classroom, scope="class", active=True).first()
+
+
+def team_of(membership, plan):
+    """该成员在方案里所在的小组（Team），没分组返回 None。"""
+    from apps.roster.models import TeamMember
+
+    row = (
+        TeamMember.objects.filter(plan=plan, membership=membership)
+        .select_related("team")
+        .first()
+    )
+    return row.team if row is not None else None
+
+
+def unassigned_members(plan):
+    """方案里还没分组的学生（本班 active Membership 且无 TeamMember 行）。"""
+    from apps.roster.models import Membership, TeamMember
+
+    return Membership.objects.filter(
+        classroom=plan.classroom, active=True
+    ).exclude(
+        pk__in=TeamMember.objects.filter(plan=plan).values("membership")
+    ).select_related("student")

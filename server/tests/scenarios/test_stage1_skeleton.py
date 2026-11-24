@@ -10,8 +10,7 @@ def test_roster_import_preserves_leading_zero(two_classes):
 
     student = Student.objects.get(student_no="007")
     assert student.name == "陈小零"
-    membership = two_classes.class_a.membership_set.get(student=student)
-    assert membership.group_key == "第一组"
+    assert two_classes.class_a.membership_set.get(student=student).active is True
 
 
 def test_cross_class_student_reused(two_classes):
@@ -27,9 +26,9 @@ def test_problem_csv_reports_lines_without_writing(two_classes):
     from apps.roster.csv_import import parse_roster_csv
     from apps.roster.models import Membership
 
-    bad_csv = "student_no,name,group_key\nS001,重复学号,第一组\nS001,重复学号,第二组\n,空学号,第一组\nS900,新人,不存在的组\n"
+    bad_csv = "student_no,name,group\nS001,重复学号,第一组\nS001,重复学号,第二组\n,空学号,第一组\nS900,新人,不存在的组\n"
     before = Membership.objects.count()
-    preview = parse_roster_csv(bad_csv, known_groups=["第一组", "第二组", "第三组"])
+    preview = parse_roster_csv(bad_csv, known_teams=["第一组", "第二组", "第三组"])
     assert {e["line"] for e in preview["errors"]} == {3, 4, 5}
     assert Membership.objects.count() == before, "预览阶段不得落库"
 
@@ -44,7 +43,7 @@ def test_malformed_header_rejected_wholesale(two_classes):
 def test_commit_roster_creates_memberships(two_classes):
     from apps.roster.csv_import import commit_roster, parse_roster_csv
 
-    csv = "student_no,name,group_key\nS950,新转学生,第二组\n"
+    csv = "student_no,name,group\nS950,新转学生,\n"
     preview = parse_roster_csv(csv)
     assert preview["rows"] and not preview["errors"]
     count = commit_roster(two_classes.class_a, preview["rows"])

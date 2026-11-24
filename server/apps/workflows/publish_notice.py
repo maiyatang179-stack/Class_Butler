@@ -6,7 +6,7 @@ from datetime import timedelta
 from django.db import transaction
 
 from apps.notices.models import Assignment, Notice, NoticeRevision
-from apps.roster.models import AuditEvent, Classroom, GroupPlan, Membership
+from apps.roster.models import AuditEvent, Classroom, Membership, Team, TeamMember, TeamPlan
 from apps.roster.permissions import can_publish
 from apps.workflows.direct_messages import notify_students
 
@@ -45,13 +45,32 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
         if not can_publish(author, classroom):
             raise PublishError("PUBLISH_FORBIDDEN", "发布人未在本班授权名单")
 
-        group_plan = GroupPlan.objects.filter(classroom=classroom, active=True).first()
+        team_plan = TeamPlan.objects.filter(
+            classroom=classroom, scope="class", active=True
+        ).first()
         memberships = Membership.objects.filter(classroom=classroom, active=True).select_related("student")
         if item.audience_type == "group":
-            memberships = memberships.filter(group_key=item.audience_label)
+            team = (
+                Team.objects.filter(plan=team_plan, name=item.audience_label).first()
+                if team_plan is not None
+                else None
+            )
+            if team is None:
+                raise PublishError("INVALID_AUDIENCE", "本班未找到该小组")
+            memberships = memberships.filter(
+                pk__in=TeamMember.objects.filter(team=team).values("membership_id")
+            )
             if not memberships.exists():
                 raise PublishError("INVALID_AUDIENCE", "本班未找到该小组")
         memberships = list(memberships)
+        team_names = {}
+        if item.audience_type == "group" and team_plan is not None:
+            team_names = {
+                row.membership_id: row.team.name
+                for row in TeamMember.objects.filter(
+                    plan=team_plan, membership_id__in=[m.pk for m in memberships]
+                ).select_related("team")
+            }
 
         classroom.next_seq += 1
         classroom.save(update_fields=["next_seq"])
@@ -81,9 +100,10 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
             due_at=item.due_at,
             remind_at=remind_at,
             details=details,
-            group_plan=group_plan if item.audience_type == "group" else None,
+            team_plan=team_plan if item.audience_type == "group" else None,
             audience_snapshot=[
-                {"student_id": str(m.student_id), "student_no": m.student.student_no, "group_key": m.group_key}
+                {"student_id": str(m.student_id), "student_no": m.student.student_no,
+                 "group_key": team_names.get(m.pk, "")}
                 for m in memberships
             ],
         )
@@ -93,7 +113,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem,
                 notice=notice,
                 student=m.student,
                 classroom=classroom,
-                target_group_at_publish=m.group_key,
+                target_group_at_publish=team_names.get(m.pk, ""),
             )
             for m in memberships
         )

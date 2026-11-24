@@ -14,8 +14,9 @@ from apps.console.campus import home
 from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportForm
 from apps.console.models import PushDevice
 from apps.roster.csv_import import RosterFormatError, commit_roster, parse_roster_csv
-from apps.roster.models import Membership
+from apps.roster.models import Membership, Team
 from apps.roster.permissions import can_manage_class, can_remind, is_admin
+from apps.roster.selectors import active_class_plan, team_of
 from apps.workflows import class_actions
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
@@ -61,6 +62,10 @@ def roster_page(request, class_id):
     memberships = list(
         Membership.objects.filter(classroom=classroom, active=True).select_related("student__web_user").order_by("student__student_no")
     )
+    plan = active_class_plan(classroom)
+    for m in memberships:
+        team = team_of(m, plan) if plan is not None else None
+        m.team_name = team.name if team is not None else ""
     return render(
         request,
         "console/roster.html",
@@ -83,13 +88,13 @@ def roster_import(request, class_id):
         if form.is_valid():
             content = form.cleaned_data["csv_file"]
             try:
-                groups = list(
-                    Membership.objects.filter(classroom=classroom, active=True)
-                    .exclude(group_key="")
-                    .values_list("group_key", flat=True)
-                    .distinct()
+                plan = active_class_plan(classroom)
+                teams = (
+                    list(Team.objects.filter(plan=plan).values_list("name", flat=True))
+                    if plan is not None
+                    else None
                 )
-                result = parse_roster_csv(content, known_groups=groups)
+                result = parse_roster_csv(content, known_teams=teams)
                 preview = result["rows"]
                 errors = result["errors"]
                 if form.cleaned_data["confirm"] and not errors:

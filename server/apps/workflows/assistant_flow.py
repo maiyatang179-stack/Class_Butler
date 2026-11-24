@@ -160,7 +160,7 @@ def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
 
     match = _WEEK_RE.search(text)
     if match:
-        next_week, _scope, weekday, meridiem, hour, minute_raw = match.groups()
+        next_week, scope, weekday, meridiem, hour, minute_raw = match.groups()
         minute = _minute_value(minute_raw)
         adjusted = _adjust_hour(int(hour), meridiem)
         if minute is None or adjusted is None:
@@ -169,6 +169,9 @@ def parse_when(text: str, now: datetime, tz_name: str) -> datetime | None:
         target_wd = WEEKDAY_NAMES[f"周{weekday}"]
         if next_week:
             days_ahead = (7 - local_now.weekday()) + target_wd
+        elif scope:
+            # 带“本/这”的星期指本周：已过（含跨到昨天）就返回过去时间，交上层按“已经过去”处理
+            days_ahead = target_wd - local_now.weekday()
         else:
             days_ahead = (target_wd - local_now.weekday()) % 7
             if days_ahead == 0 and (local_now.hour, local_now.minute) >= (hour, minute):
@@ -204,11 +207,15 @@ def extract_location(text: str) -> str:
 
 
 def extract_title(text: str) -> str:
-    """去掉时间与地点短语后剩余部分作为事项标题。"""
+    """去掉时间与地点短语后剩余部分作为事项标题。
+
+    “X点前”去掉时间后会残留“前/之前/以前”，一并去掉（B-4）。
+    """
     cleaned = text
     for pattern in (_ABS_RE, _REL_RE, _WEEK_RE, _TIME_ONLY_MER_RE, _TIME_ONLY_RE):
         cleaned = pattern.sub("", cleaned)
     cleaned = _LOCATION_RE.sub("", cleaned)
+    cleaned = re.sub(r"^(以前|之前|前)+", "", cleaned.strip())
     return cleaned.strip(" ，。,；;、")
 
 
@@ -287,6 +294,14 @@ def choose_template(draft: AssistantDraft, key: str, now: datetime | None = None
     return draft
 
 
+def _keep_extracted(draft: AssistantDraft, slots: dict, title_candidate: str, location: str) -> None:
+    """过去时间分支返回前，先把已提取到的事项、地点写进 slots（B-3）。"""
+    if title_candidate and not slots.get("title"):
+        slots["title"] = title_candidate
+    if location and _needs(draft, "location") and not slots.get("location"):
+        slots["location"] = location
+
+
 def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -> AssistantDraft:
     """用户输入文字：先当作当前追问字段的答案，再按规则提取补齐其余缺项。"""
     now = now or timezone.now()
@@ -324,6 +339,11 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
                      [label for label, _ in due_at_choices(now, tz)])
                 return draft
             if parsed_when <= now:
+                _keep_extracted(draft, slots, title_candidate, location)
+                slots["due_at"] = ""
+                draft.slots = slots
+                draft.asking = "due_at"
+                draft.save(update_fields=["slots", "asking", "updated_at"])
                 _say(draft, AssistantTurn.ROLE_ASSISTANT, PAST_TIME_MESSAGE,
                      [label for label, _ in due_at_choices(now, tz)])
                 return draft
@@ -344,6 +364,7 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
 
     if parsed_when is not None and not slots.get("due_at"):
         if parsed_when <= now:
+            _keep_extracted(draft, slots, title_candidate, location)
             slots["due_at"] = ""
             draft.slots = slots
             draft.asking = "due_at"

@@ -274,7 +274,7 @@ def _local(dt):
 def test_extract_title_leaves_no_time_debris():
     assert _extract_title("后天上午10点半集合") == "集合"
     assert _extract_title("明天下午3点一刻交材料") == "交材料"
-    assert _extract_title("晚上8点前交") == "前交"
+    assert _extract_title("晚上8点前交") == "交"
     assert "半" not in _extract_title("后天上午10点半集合")
     assert "点名" == _extract_title("点名")
 
@@ -423,3 +423,57 @@ def test_confirm_after_rejection_works_with_new_time(two_classes, frozen_now, st
     assert draft.status == AssistantDraft.STATUS_CONFIRMING
     result = confirm(draft, two_classes.user_a, now=later)
     assert result is not None and result.notice is not None
+
+
+def test_past_time_keeps_extracted_title_and_location(two_classes, frozen_now):
+    """B-3：第一句时间已过时，事项与地点先写进 slots 再追问时间。"""
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "other", frozen_now)
+    draft = handle_text(draft, "今天早上7点交实验报告", frozen_now)
+    assert draft.asking == "due_at"
+    assert draft.slots.get("title") == "交实验报告", "事项应保留，不再重新追问"
+    draft = handle_text(draft, "11月27日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["title"] == "交实验报告"
+
+
+def test_past_time_keeps_location_too(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = handle_text(draft, "今天早上7点到教1-222集合上课", frozen_now)
+    assert draft.template == "gathering"
+    assert draft.asking == "due_at"
+    assert draft.slots.get("title") == "集合上课"
+    assert draft.slots.get("location") == "教1-222"
+    draft = handle_text(draft, "11月27日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+
+
+def test_extract_title_strips_leading_qian():
+    """B-4：“X点前”去掉时间后开头残留的“前/之前/以前”也要去掉。"""
+    assert _extract_title("晚上8点前交作业") == "交作业"
+    assert _extract_title("今晚11点前收集身份证复印件") == "收集身份证复印件"
+    assert _extract_title("明天9点之前交表") == "交表"
+    assert _extract_title("以前的活动记录") == "的活动记录"
+
+
+def test_this_week_past_weekday_is_past(two_classes, frozen_now):
+    """B-7：带“本/这”的星期已过按过去处理；不带前缀的顺延下周。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tz = "Asia/Shanghai"
+    tuesday = datetime(2026, 11, 24, 10, 0, tzinfo=ZoneInfo(tz))
+    this_monday = _parse_when("这周一 9点", tuesday, tz)
+    assert this_monday is not None and this_monday <= tuesday, "这周一(11-23)已过应解析为过去"
+    ben_monday = _parse_when("本周一 9点", tuesday, tz)
+    assert ben_monday is not None and ben_monday <= tuesday
+    plain_monday = _parse_when("周一 9点", tuesday, tz)
+    assert plain_monday is not None and plain_monday > tuesday, "不带前缀的周一应顺延到下周(11-30)"
+    local = plain_monday.astimezone(ZoneInfo(tz))
+    assert (local.month, local.day) == (11, 30)
+    draft = _start(two_classes, tuesday)
+    draft = choose_template(draft, "other", tuesday)
+    draft = handle_text(draft, "运动会", tuesday)
+    draft = handle_text(draft, "这周一 9点", tuesday)
+    assert draft.asking == "due_at", "这周一已过应按过去时间重新追问"
+    assert "这个时间已经过去了" in _last_assistant_text(draft)

@@ -277,3 +277,96 @@ def test_extract_title_leaves_no_time_debris():
     assert _extract_title("晚上8点前交") == "前交"
     assert "半" not in _extract_title("后天上午10点半集合")
     assert "点名" == _extract_title("点名")
+
+
+def test_remind_before_edit_parse_and_confirm(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+
+    draft = edit_field(draft, "remind_before", frozen_now)
+    assert draft.asking == "remind_before"
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    assert _last_choices(draft) == ["提前 1 小时", "提前 2 小时", "提前 1 天", "不提醒"]
+
+    draft = handle_text(draft, "3小时", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["remind_before"] == 180
+    card = _last_assistant_text(draft)
+    assert "提醒：截止前 3 小时" in card
+    assert "（默认）" not in card, "用户改过提醒后不应带“（默认）”"
+
+    result = confirm(draft, two_classes.user_a)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    due = datetime.fromisoformat(draft.slots["due_at"])
+    assert revision.remind_at is not None
+    assert (due - revision.remind_at).total_seconds() == 180 * 60
+
+
+def test_remind_no_reminder_stores_zero(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    draft = edit_field(draft, "remind_before", frozen_now)
+    draft = handle_text(draft, "不提醒", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    assert draft.slots["remind_before"] == 0
+    card = _last_assistant_text(draft)
+    assert "提醒：不提醒" in card
+    result = confirm(draft, two_classes.user_a)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    assert revision.remind_at is None
+
+
+def test_remind_quick_choice_text_is_parsed(two_classes, frozen_now):
+    from apps.workflows.assistant_flow import parse_remind
+
+    assert parse_remind("提前 1 小时") == 60
+    assert parse_remind("提前 1 天") == 1440
+    assert parse_remind("30分钟") == 30
+    assert parse_remind("2小时") == 120
+    assert parse_remind("不提醒") == 0
+    assert parse_remind("尽快") is None
+    assert parse_remind("提前 5 天") is None
+
+
+def test_remind_parse_failure_reasks_same_field(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    draft = edit_field(draft, "remind_before", frozen_now)
+    draft = handle_text(draft, "尽快", frozen_now)
+    assert draft.asking == "remind_before", "解析失败应继续追问提醒"
+    assert "没看懂这个提醒设置" in _last_assistant_text(draft)
+    assert draft.slots.get("remind_before") != "尽快", "不能把原文存进 slots"
+
+
+def test_edit_field_rejects_unknown_or_missing_field(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    with pytest.raises(FlowError) as exc:
+        edit_field(draft, "xxx", frozen_now)
+    assert exc.value.code == "UNKNOWN_FIELD"
+    with pytest.raises(FlowError) as exc:
+        edit_field(draft, "location", frozen_now)
+    assert exc.value.code == "UNKNOWN_FIELD"
+
+
+def test_homework_submit_method_can_be_filled_when_empty(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    draft = edit_field(draft, "submit_method", frozen_now)
+    assert draft.asking == "submit_method", "提交方式为空也应可修改"
+    draft = handle_text(draft, "学习通拍照提交", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    result = confirm(draft, two_classes.user_a)
+    revision = result.notice.noticerevision_set.get(revision=1)
+    assert revision.details["submit_method"] == "学习通拍照提交"

@@ -24,9 +24,9 @@ from apps.workflows.assistant_flow import (
     handle_text,
     start_or_resume,
 )
-from apps.workflows.notice_templates import field_of, template_buttons
+from apps.workflows.notice_templates import TEMPLATES, field_of, template_buttons
 
-EDITABLE_FIELDS = ("title", "due_at", "location", "materials", "link", "submit_method")
+EDITABLE_FIELDS = ("title", "due_at", "location", "materials", "link", "submit_method", "remind_before")
 OPEN_STATUSES = (AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING)
 
 
@@ -65,7 +65,10 @@ def _post(request):
 def _dispatch(request, action):
     user = request.user
     if action == "template":
-        choose_template(start_or_resume(user), request.POST.get("key", ""))
+        key = request.POST.get("key", "")
+        if key not in TEMPLATES:
+            return HttpResponseBadRequest("未知的通知模板")
+        choose_template(start_or_resume(user), key)
     elif action == "text":
         text = request.POST.get("text", "").strip()
         if not 0 < len(text) <= 4000:
@@ -79,7 +82,11 @@ def _dispatch(request, action):
             raise Http404
         confirm(draft, user)
     elif action == "edit":
-        edit_field(start_or_resume(user), request.POST.get("field", ""))
+        field = request.POST.get("field", "")
+        draft = start_or_resume(user)
+        if not _editable_field(draft, field):
+            return HttpResponseBadRequest("不支持修改这个字段")
+        edit_field(draft, field)
     elif action == "discard":
         discard(start_or_resume(user))
     elif action == "class":
@@ -87,6 +94,15 @@ def _dispatch(request, action):
     else:
         return HttpResponseBadRequest("未知操作")
     return None
+
+
+def _editable_field(draft, field: str) -> bool:
+    """field 必须同时在可修改字段里、在当前模板的字段里。"""
+    if field not in EDITABLE_FIELDS:
+        return False
+    if draft.status != AssistantDraft.STATUS_CONFIRMING:
+        return False
+    return field in {f.key for f in TEMPLATES[draft.template].fields}
 
 
 def _switch_class(request):
@@ -132,8 +148,9 @@ def _page(request):
         confirm_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, text__startswith="班级："
         ).last()
+        template_fields = {f.key for f in TEMPLATES[draft.template].fields}
         for key in EDITABLE_FIELDS:
-            if draft.slots.get(key):
+            if key in template_fields:
                 editable.append((key, field_of(draft.template, key).label))
     if draft.asking:
         asking_turn = draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).last()

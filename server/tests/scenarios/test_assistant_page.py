@@ -214,3 +214,53 @@ def test_double_confirm_with_same_request_id_publishes_once(two_classes, client,
     assert second.status_code == 302
     assert Notice.objects.count() == 1, "同一个 request_id 双击确认只生成一条通知"
     assert ChatMessage.objects.filter(notice__isnull=False).count() == 1
+
+
+def test_edit_forged_field_returns_400(two_classes, client):
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "template", "key": "homework",
+        "request_id": "ccccccc1-0000-0000-0000-000000000001",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "提交实训报告",
+        "request_id": "ccccccc1-0000-0000-0000-000000000002",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "12月1日 18:00",
+        "request_id": "ccccccc1-0000-0000-0000-000000000003",
+    })
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    resp = client.post(assistant, {
+        "action": "edit", "field": "xxx",
+        "request_id": "ccccccc1-0000-0000-0000-000000000004",
+    })
+    assert resp.status_code == 400, "伪造不存在的字段应返回 400 而不是 500"
+    resp = client.post(assistant, {
+        "action": "edit", "field": "location",
+        "request_id": "ccccccc1-0000-0000-0000-000000000005",
+    })
+    assert resp.status_code == 400, "交作业模板没有 location 字段，应返回 400"
+
+
+def test_confirm_card_shows_remind_edit_button(two_classes, client):
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    client.post(assistant, {
+        "action": "template", "key": "homework",
+        "request_id": "ddddddd1-0000-0000-0000-000000000001",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "提交实训报告",
+        "request_id": "ddddddd1-0000-0000-0000-000000000002",
+    })
+    client.post(assistant, {
+        "action": "text", "text": "12月1日 18:00",
+        "request_id": "ddddddd1-0000-0000-0000-000000000003",
+    })
+    body = client.get(assistant).content.decode()
+    assert "修改提醒" in body, "确认卡片上应有修改提醒按钮"
+    assert "修改提交方式" in body, "交作业模板即使为空也应可补填提交方式"
+    assert "修改地点" not in body, "交作业模板不应显示修改地点"

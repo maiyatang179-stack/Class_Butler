@@ -36,6 +36,10 @@ WEEKDAY_NAMES = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4
 TIME_RETRY_MESSAGE = "没看懂这个时间，请写成'11月26日 18:00'或点下面的选项"
 PAST_TIME_MESSAGE = "这个时间已经过去了，请重新输入"
 CONFIRMING_GUIDE_MESSAGE = "必填项已齐，请在上方确认卡片里发布，或点“修改…”调整某一项。"
+REMIND_RETRY_MESSAGE = "没看懂这个提醒设置，请写成‘2小时’这样的时长，或点下面的选项"
+
+REMIND_CHOICES = ("提前 1 小时", "提前 2 小时", "提前 1 天", "不提醒")
+_REMIND_RE = re.compile(r"^(?:提前)?(\d{1,3})(小时|分钟|天)$")
 
 _MERIDIEM = r"(凌晨|早上|上午|中午|午后|下午|傍晚|晚上|晚)"
 _MINUTE = r"(半|一刻|三刻|\d{1,2})?分?"
@@ -220,6 +224,8 @@ def _asking_turn(draft: AssistantDraft, field) -> None:
     choices = []
     if field.key == "due_at":
         choices = [label for label, _ in due_at_choices(timezone.now(), draft.classroom.timezone)]
+    elif field.key == "remind_before":
+        choices = list(REMIND_CHOICES)
     draft.asking = field.key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.save(update_fields=["asking", "status", "updated_at"])
@@ -320,6 +326,12 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
             slots["title"] = title_candidate or text
         elif asking == "location":
             slots["location"] = location or text
+        elif asking == "remind_before":
+            minutes = parse_remind(text)
+            if minutes is None:
+                _say(draft, AssistantTurn.ROLE_ASSISTANT, REMIND_RETRY_MESSAGE, list(REMIND_CHOICES))
+                return draft
+            slots["remind_before"] = minutes
         else:
             slots[asking] = text
         asking = ""
@@ -347,12 +359,31 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None) -
     return draft
 
 
+def parse_remind(text: str) -> int | None:
+    """解析提醒时长，返回分钟数；“不提醒”返回 0；解析不出返回 None。
+
+    支持快捷选项原文（“提前 1 小时”）与“N小时 / N分钟 / N天”。
+    """
+    cleaned = text.strip().replace(" ", "").replace("　", "")
+    if cleaned == "不提醒":
+        return 0
+    match = _REMIND_RE.match(cleaned)
+    if not match:
+        return None
+    value, unit = int(match.group(1)), match.group(2)
+    minutes = value * (60 if unit == "小时" else 1440 if unit == "天" else 1)
+    return minutes if 0 < minutes <= 1440 else None
+
+
 def edit_field(draft: AssistantDraft, field: str, now: datetime | None = None) -> AssistantDraft:
     """确认卡片上点“修改某项”：回到 collecting，只追问这一项。"""
     now = now or timezone.now()
     if draft.status != AssistantDraft.STATUS_CONFIRMING:
         raise FlowError("NOT_CONFIRMING", "只有待确认的草稿才能修改")
-    spec = field_of(draft.template, field)
+    try:
+        spec = field_of(draft.template, field)
+    except KeyError:
+        raise FlowError("UNKNOWN_FIELD", "当前模板没有这个字段") from None
     _asking_turn(draft, spec)
     return draft
 

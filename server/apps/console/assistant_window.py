@@ -40,12 +40,38 @@ def assistant_chat(request):
     return _page(request)
 
 
-def _post(request):
+ACTIONS = ("template", "text", "choice", "confirm", "edit", "discard", "class")
+
+
+def _validate_params(request) -> HttpResponseBadRequest | None:
+    """纯参数校验（A-18）：全部通过后才登记请求号，400 不占用 request_id。"""
     action = request.POST.get("action", "")
+    if action not in ACTIONS:
+        return HttpResponseBadRequest("未知操作")
+    if action == "text":
+        if not 0 < len(request.POST.get("text", "").strip()) <= 4000:
+            return HttpResponseBadRequest("消息长度应为 1 至 4000 字")
+    if action == "template" and request.POST.get("key", "") not in TEMPLATES:
+        return HttpResponseBadRequest("未知的通知模板")
+    if action == "edit" and request.POST.get("field", "") not in EDITABLE_FIELDS:
+        return HttpResponseBadRequest("不支持修改这个字段")
+    if action == "class":
+        raw = request.POST.get("class_id", "").strip()
+        try:
+            uuid.UUID(raw)
+        except ValueError:
+            return HttpResponseBadRequest("请选择要切换的班级")
+    return None
+
+
+def _post(request):
     try:
         request_id = uuid.UUID(request.POST.get("request_id", ""))
     except ValueError:
         return HttpResponseBadRequest("请刷新助手页后再操作")
+    invalid = _validate_params(request)
+    if invalid is not None:
+        return invalid
     with transaction.atomic():
         _entry, created = AssistantRequest.objects.get_or_create(
             user=request.user, request_id=request_id
@@ -54,9 +80,12 @@ def _post(request):
             return redirect("assistant-chat")
         result = None
         try:
-            result = _dispatch(request, action)
+            result = _dispatch(request, request.POST.get("action", ""))
         except FlowError as exc:
             _reply_flow_error(request, exc)
+        if isinstance(result, HttpResponseBadRequest):
+            _entry.delete()
+            return result
         if result is not None:
             return result
     return redirect("assistant-chat")
@@ -65,15 +94,9 @@ def _post(request):
 def _dispatch(request, action):
     user = request.user
     if action == "template":
-        key = request.POST.get("key", "")
-        if key not in TEMPLATES:
-            return HttpResponseBadRequest("未知的通知模板")
-        choose_template(start_or_resume(user), key)
+        choose_template(start_or_resume(user), request.POST.get("key", ""))
     elif action == "text":
-        text = request.POST.get("text", "").strip()
-        if not 0 < len(text) <= 4000:
-            return HttpResponseBadRequest("消息长度应为 1 至 4000 字")
-        handle_text(start_or_resume(user), text)
+        handle_text(start_or_resume(user), request.POST.get("text", "").strip())
     elif action == "choice":
         handle_text(start_or_resume(user), request.POST.get("value", ""))
     elif action == "confirm":
@@ -91,8 +114,6 @@ def _dispatch(request, action):
         discard(start_or_resume(user))
     elif action == "class":
         _switch_class(request)
-    else:
-        return HttpResponseBadRequest("未知操作")
     return None
 
 

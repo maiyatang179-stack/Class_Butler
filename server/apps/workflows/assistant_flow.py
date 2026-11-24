@@ -391,8 +391,13 @@ def edit_field(draft: AssistantDraft, field: str, now: datetime | None = None) -
     return draft
 
 
-def confirm(draft: AssistantDraft, user) -> ConfirmResult:
-    """确认发布：锁草稿的同一事务里复验权限、发布、建群消息、标记已发布。"""
+def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> ConfirmResult | None:
+    """确认发布：锁草稿的同一事务里复验权限、发布、建群消息、标记已发布。
+
+    卡片生成后时间已过时（A-16）不发布：草稿退回追问时间并回复提示，
+    返回 None 表示本次未发布。
+    """
+    now = now or timezone.now()
     with transaction.atomic():
         locked = AssistantDraft.objects.select_for_update().get(pk=draft.pk)
         if locked.status == AssistantDraft.STATUS_PUBLISHED:
@@ -404,8 +409,17 @@ def confirm(draft: AssistantDraft, user) -> ConfirmResult:
 
         slots, _filled = with_defaults(locked.template, locked.slots)
         due = _load_due(slots)
+        if due is not None and due <= now:
+            locked.slots = dict(locked.slots, due_at="")
+            locked.status = AssistantDraft.STATUS_COLLECTING
+            locked.asking = "due_at"
+            locked.save(update_fields=["slots", "status", "asking", "updated_at"])
+            _say(locked, AssistantTurn.ROLE_ASSISTANT, PAST_TIME_MESSAGE,
+                 [label for label, _ in due_at_choices(now, locked.classroom.timezone)],
+                 kind=AssistantTurn.KIND_ASK)
+            return None
         remind = slots.get("remind_before")
-        if remind is not None and due - timedelta(minutes=int(remind)) <= timezone.now():
+        if remind is not None and due - timedelta(minutes=int(remind)) <= now:
             remind = None
         details = {key: slots[key] for key in DETAILS_FIELDS if slots.get(key)}
 

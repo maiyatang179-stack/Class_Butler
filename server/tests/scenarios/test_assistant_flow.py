@@ -386,3 +386,40 @@ def test_turn_kinds_are_recorded(two_classes, frozen_now, student_user):
     result = confirm(draft, two_classes.user_a)
     published_turn = draft.turns.filter(kind=AssistantTurn.KIND_PUBLISHED).last()
     assert published_turn is not None and str(result.sent) in published_turn.text
+
+
+def test_confirm_rejects_expired_card_time(two_classes, frozen_now, student_user):
+    """A-16：卡片生成后时间已过，确认时不发布、退回追问时间。"""
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+
+    from datetime import timedelta as _td
+
+    later = frozen_now + _td(days=5)
+    result = confirm(draft, two_classes.user_a, now=later)
+    assert result is None, "时间已过不应发布"
+    from apps.notices.models import Notice
+
+    assert Notice.objects.count() == 0
+    draft.refresh_from_db()
+    assert draft.status == AssistantDraft.STATUS_COLLECTING
+    assert draft.asking == "due_at"
+    assert "这个时间已经过去了" in _last_assistant_text(draft)
+
+
+def test_confirm_after_rejection_works_with_new_time(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    from datetime import timedelta as _td
+
+    later = frozen_now + _td(days=5)
+    assert confirm(draft, two_classes.user_a, now=later) is None
+    draft = handle_text(draft, "12月10日 18:00", later)
+    assert draft.status == AssistantDraft.STATUS_CONFIRMING
+    result = confirm(draft, two_classes.user_a, now=later)
+    assert result is not None and result.notice is not None

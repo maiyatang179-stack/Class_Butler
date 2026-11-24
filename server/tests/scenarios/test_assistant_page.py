@@ -264,3 +264,23 @@ def test_confirm_card_shows_remind_edit_button(two_classes, client):
     assert "修改提醒" in body, "确认卡片上应有修改提醒按钮"
     assert "修改提交方式" in body, "交作业模板即使为空也应可补填提交方式"
     assert "修改地点" not in body, "交作业模板不应显示修改地点"
+
+
+def test_400_request_not_consumed_same_request_id(two_classes, client):
+    """A-18：先提交 5000 字（400），再用同一 request_id 提交正常文字应正常处理。"""
+    client.force_login(two_classes.user_a)
+    assistant = reverse("assistant-chat")
+    same_id = "eeeeeee1-0000-0000-0000-000000000001"
+    resp = client.post(assistant, {"action": "text", "text": "超" * 5000, "request_id": same_id})
+    assert resp.status_code == 400
+    from apps.chat.models import AssistantRequest
+
+    assert not AssistantRequest.objects.filter(user=two_classes.user_a, request_id=same_id).exists(), (
+        "返回 400 时请求号不能被占用"
+    )
+    resp = client.post(assistant, {
+        "action": "text", "text": "提交实验报告", "request_id": same_id,
+    })
+    assert resp.status_code == 302
+    draft = AssistantDraft.objects.get(user=two_classes.user_a)
+    assert draft.slots.get("title") == "提交实验报告", "同一 request_id 的正常提交应被处理"

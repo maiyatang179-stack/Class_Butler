@@ -179,7 +179,10 @@ def start_or_resume(user) -> AssistantDraft:
     if len(class_ids) == 1:
         classroom = _first_classroom(class_ids)
     draft = AssistantDraft.objects.create(user=user, classroom=classroom)
-    _say(draft, AssistantTurn.ROLE_ASSISTANT, "你好，我是班务助手。点下面的模板或直接说要发什么通知。")
+    if classroom is None:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "你好，我是班务助手。先在右上角选一个班级。")
+    else:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "你好，我是班务助手。点下面的模板或直接说要发什么通知。")
     return draft
 
 

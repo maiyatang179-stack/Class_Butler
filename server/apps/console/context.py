@@ -16,8 +16,8 @@ def workspace(request):
     return {
         "workspace_section": section,
         "workspace_label": {"tasks": "我的待办", "classes": "班级", "chat": "消息", "assistant": "助手"}[section],
-        "workspace_rooms": conversations(request.user) if section in ("chat", "assistant") else [],
-        "workspace_assistant": assistant_summary(request.user) if section in ("chat", "assistant") else None,
+        "workspace_rooms": conversations(request.user) if section == "chat" else [],
+        "workspace_assistant": assistant_summary(request.user) if section == "chat" else None,
         "nav_can_manage": managed,
         "nav_is_student_view": not managed,
     }

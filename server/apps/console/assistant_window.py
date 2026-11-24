@@ -90,8 +90,11 @@ def _dispatch(request, action):
 
 
 def _switch_class(request):
+    raw = request.POST.get("class_id", "").strip()
+    if not raw:
+        return
     try:
-        class_id = uuid.UUID(request.POST.get("class_id", ""))
+        class_id = uuid.UUID(raw)
     except ValueError:
         raise Http404 from None
     classroom = Classroom.objects.filter(pk=class_id, pk__in=managed_class_ids(request.user)).first()

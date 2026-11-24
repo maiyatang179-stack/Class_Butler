@@ -1,12 +1,13 @@
 {% extends "console/chat_shell.html" %}{% block pane %}
 <section class="conversation assistant-window" data-state="{{ draft.status }}">
 <div class="thread-head"><a class="back" href="{% url 'my-tasks' %}" aria-label="返回待办">‹</a><h2>班务助手</h2>
-{% if classes|length > 1 %}
+{% if classes|length > 1 or not classroom %}
 <form method="post" class="class-switch" action="{% url 'assistant-chat' %}" id="class-switch">{% csrf_token %}
 <input type="hidden" name="action" value="class"><input type="hidden" name="request_id" value="{{ request_id }}">
 <label class="current-class" for="class-id-select">班级</label>
-<select name="class_id" id="class-id-select" aria-label="切换班级">
-{% for c in classes %}<option value="{{ c.pk }}" {% if c.pk == classroom.pk %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+<select name="class_id" id="class-id-select" aria-label="选择班级">
+{% if not classroom %}<option value="" selected>请选择班级</option>{% endif %}
+{% for c in classes %}<option value="{{ c.pk }}" {% if classroom and c.pk == classroom.pk %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
 </select></form>
 {% elif classroom %}<span class="current-class">{{ classroom.name }}</span>{% endif %}</div>
 <div id="history" tabindex="0" aria-label="助手对话"><div id="feed">
@@ -48,6 +49,7 @@
 {% empty %}<p class="empty">还没有对话</p>{% endfor %}
 </div></div>
 <div class="composer">
+{% if classroom %}
 <nav class="template-row" aria-label="通知模板">
 {% for key, label in templates %}
 <form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
@@ -55,9 +57,10 @@
 <input type="hidden" name="key" value="{{ key }}">
 <button class="btn template-btn" type="submit">{{ label }}</button></form>
 {% endfor %}</nav>
+{% endif %}
 <form method="post" id="compose" action="{% url 'assistant-chat' %}">{% csrf_token %}
 <input type="hidden" name="action" value="text"><input type="hidden" name="request_id" value="{{ request_id }}">
-<textarea id="chat-text" name="text" aria-label="发给班务助手" placeholder="输入要发的通知…" rows="2" maxlength="4000" required></textarea>
+<textarea id="chat-text" name="text" aria-label="发给班务助手" placeholder="{% if classroom %}输入要发的通知…{% else %}先选择班级{% endif %}" rows="2" maxlength="4000" required></textarea>
 <div class="sendbar"><small>Enter 发送</small><button class="send" type="submit">发送</button></div>
 </form></div></section>
 <script>

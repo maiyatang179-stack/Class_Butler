@@ -65,6 +65,8 @@ def test_start_or_resume_keeps_class_for_multi_class_manager(two_classes, frozen
     ClassRole.objects.create(classroom=two_classes.class_b, web_user=both, role=ClassRole.ROLE_MONITOR)
     draft = start(both)
     assert draft.classroom is None
+    greeting = draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).first().text
+    assert "先在右上角选一个班级" in greeting, "多班未选班时问候语应引导选班"
 
 
 def test_handle_text_guesses_template_from_keywords(two_classes, frozen_now):

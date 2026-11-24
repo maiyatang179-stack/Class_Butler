@@ -252,3 +252,77 @@ def test_mobile_assistant_window_layout(live_server, two_classes):
         assert overflow == 0, f"助手页不应有横向滚动，超出 {overflow}px"
         ctx.close()
         browser.close()
+
+
+def _login_as(page, url, username, password):
+    page.goto(url + "/", wait_until="domcontentloaded")
+    page.wait_for_selector('input[name="username"]', timeout=15000)
+    page.fill('input[name="username"]', username)
+    page.fill('input[name="password"]', password)
+    page.click("form button")
+    page.wait_for_load_state("domcontentloaded")
+
+
+@_browser
+def test_desktop_assistant_window_full_width(live_server, two_classes):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        page = ctx.new_page()
+        _login_as(page, live_server.url, "owner_a", "pw")
+        page.goto(live_server.url + "/assistant/", wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+
+        rail = page.query_selector(".rail")
+        assert rail is not None, "应存在导航栏"
+        conversation = page.query_selector(".conversation")
+        assert conversation is not None, "应存在对话区"
+        box = conversation.bounding_box()
+        assert box["width"] >= 600, f"电脑端对话区宽度应不小于 600px，实际 {box['width']}"
+        overflow = page.evaluate(
+            "() => document.documentElement.scrollWidth - window.innerWidth")
+        assert overflow == 0, f"电脑端助手页不应有横向滚动，超出 {overflow}px"
+        ctx.close()
+        browser.close()
+
+
+@_browser
+def test_desktop_assistant_select_class_before_start(live_server, two_classes):
+    from playwright.sync_api import sync_playwright
+
+    from apps.roster.models import ClassRole
+
+    ClassRole.objects.create(
+        classroom=two_classes.class_b, web_user=two_classes.user_a, role=ClassRole.ROLE_TEACHER
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        page = ctx.new_page()
+        _login_as(page, live_server.url, "owner_a", "pw")
+        page.goto(live_server.url + "/assistant/", wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+
+        select = page.query_selector("#class-id-select")
+        assert select is not None, "多班老师应看到班级下拉框"
+        assert select.input_value() == "", "下拉框默认应选中“请选择班级”"
+        assert "请选择班级" in select.inner_text()
+        assert page.query_selector(".template-btn") is None, "没选班时不显示模板按钮"
+        placeholder = page.get_attribute("#chat-text", "placeholder")
+        assert placeholder == "先选择班级", f"输入框占位文字应为“先选择班级”，实际 {placeholder}"
+
+        select.select_option(str(two_classes.class_a.pk))
+        page.wait_for_load_state("domcontentloaded")
+        page.wait_for_timeout(500)
+        ctx.close()
+        browser.close()
+
+    from apps.chat.models import AssistantDraft
+
+    draft = AssistantDraft.objects.filter(
+        user=two_classes.user_a,
+        status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
+    ).order_by("-pk").first()
+    assert draft is not None and draft.classroom == two_classes.class_a, "选第一个班后草稿应写入班级"

@@ -66,3 +66,9 @@ def test_notice_template_default_is_other(two_classes):
         notice=notice, revision=1, title="旧数据"
     )
     assert revision.details == {}
+
+
+def test_turn_kind_default_is_reply(two_classes):
+    draft = _draft(two_classes)
+    turn = AssistantTurn.objects.create(draft=draft, role=AssistantTurn.ROLE_ASSISTANT, text="普通回复")
+    assert turn.kind == AssistantTurn.KIND_REPLY

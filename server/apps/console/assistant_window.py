@@ -146,16 +146,20 @@ def _page(request):
     published_turn = None
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
         confirm_turn = draft.turns.filter(
-            role=AssistantTurn.ROLE_ASSISTANT, text__startswith="班级："
+            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_CARD
         ).last()
         template_fields = {f.key for f in TEMPLATES[draft.template].fields}
         for key in EDITABLE_FIELDS:
             if key in template_fields:
                 editable.append((key, field_of(draft.template, key).label))
     if draft.asking:
-        asking_turn = draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).last()
+        asking_turn = draft.turns.filter(
+            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_ASK
+        ).last()
     if draft.status == AssistantDraft.STATUS_PUBLISHED:
-        published_turn = draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT).last()
+        published_turn = draft.turns.filter(
+            role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_PUBLISHED
+        ).last()
     return render(
         request,
         "console/assistant_chat.html",

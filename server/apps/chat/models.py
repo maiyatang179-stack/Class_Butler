@@ -84,8 +84,20 @@ class AssistantTurn(models.Model):
     ROLE_ASSISTANT = "assistant"
     ROLE_CHOICES = [(ROLE_USER, "用户"), (ROLE_ASSISTANT, "助手")]
 
+    KIND_ASK = "ask"
+    KIND_CARD = "card"
+    KIND_REPLY = "reply"
+    KIND_PUBLISHED = "published"
+    KIND_CHOICES = [
+        (KIND_ASK, "追问"),
+        (KIND_CARD, "确认卡片"),
+        (KIND_REPLY, "普通回复"),
+        (KIND_PUBLISHED, "发布结果"),
+    ]
+
     draft = models.ForeignKey(AssistantDraft, on_delete=models.CASCADE, related_name="turns")
     role = models.CharField(max_length=9, choices=ROLE_CHOICES)
+    kind = models.CharField(max_length=9, choices=KIND_CHOICES, default=KIND_REPLY)
     text = models.TextField()
     choices = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

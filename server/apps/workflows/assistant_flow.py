@@ -216,8 +216,11 @@ def _needs(draft: AssistantDraft, field: str) -> bool:
     return draft.template in TEMPLATES and field in {f.key for f in TEMPLATES[draft.template].fields}
 
 
-def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None) -> AssistantTurn:
-    return AssistantTurn.objects.create(draft=draft, role=role, text=text, choices=choices or [])
+def _say(draft: AssistantDraft, role: str, text: str, choices: list | None = None,
+         kind: str = AssistantTurn.KIND_REPLY) -> AssistantTurn:
+    return AssistantTurn.objects.create(
+        draft=draft, role=role, text=text, choices=choices or [], kind=kind
+    )
 
 
 def _asking_turn(draft: AssistantDraft, field) -> None:
@@ -229,7 +232,7 @@ def _asking_turn(draft: AssistantDraft, field) -> None:
     draft.asking = field.key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.save(update_fields=["asking", "status", "updated_at"])
-    _say(draft, AssistantTurn.ROLE_ASSISTANT, field.question, choices)
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, field.question, choices, kind=AssistantTurn.KIND_ASK)
 
 
 def start_or_resume(user) -> AssistantDraft:
@@ -433,7 +436,9 @@ def confirm(draft: AssistantDraft, user) -> ConfirmResult:
         locked.asking = ""
         locked.save(update_fields=["status", "notice", "asking", "updated_at"])
         sent = _dm_count(notice)
-        _say(locked, AssistantTurn.ROLE_ASSISTANT, f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。")
+        _say(locked, AssistantTurn.ROLE_ASSISTANT,
+             f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
+             kind=AssistantTurn.KIND_PUBLISHED)
         return ConfirmResult(notice, sent)
 
 
@@ -467,7 +472,7 @@ def _advance(draft: AssistantDraft, now: datetime) -> None:
     draft.status = AssistantDraft.STATUS_CONFIRMING
     draft.asking = ""
     draft.save(update_fields=["status", "asking", "updated_at"])
-    _say(draft, AssistantTurn.ROLE_ASSISTANT, confirmation_card(draft))
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, confirmation_card(draft), kind=AssistantTurn.KIND_CARD)
 
 
 def confirmation_card(draft: AssistantDraft) -> str:

@@ -370,3 +370,19 @@ def test_homework_submit_method_can_be_filled_when_empty(two_classes, frozen_now
     result = confirm(draft, two_classes.user_a)
     revision = result.notice.noticerevision_set.get(revision=1)
     assert revision.details["submit_method"] == "学习通拍照提交"
+
+
+def test_turn_kinds_are_recorded(two_classes, frozen_now, student_user):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    ask_turn = draft.turns.filter(kind=AssistantTurn.KIND_ASK).last()
+    assert ask_turn is not None and ask_turn.text == "要通知的事项是什么？"
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    card_turn = draft.turns.filter(kind=AssistantTurn.KIND_CARD).last()
+    assert card_turn is not None and card_turn.text.startswith("班级：")
+    reply_turn = draft.turns.filter(kind=AssistantTurn.KIND_REPLY).last()
+    assert reply_turn is not None, "普通问候语应记为 reply"
+    result = confirm(draft, two_classes.user_a)
+    published_turn = draft.turns.filter(kind=AssistantTurn.KIND_PUBLISHED).last()
+    assert published_turn is not None and str(result.sent) in published_turn.text

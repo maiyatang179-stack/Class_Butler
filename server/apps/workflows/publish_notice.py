@@ -28,8 +28,13 @@ class PublishItem:
     evidence: str
 
 
-def publish_notice(*, classroom: Classroom, author, item: PublishItem) -> Notice:
-    """网站发布入口：author 为登录用户，按用户×班级双重校验授权。"""
+def publish_notice(*, classroom: Classroom, author, item: PublishItem,
+                   template: str = "other", details: dict | None = None) -> Notice:
+    """网站发布入口：author 为登录用户，按用户×班级双重校验授权。
+
+    template 与 details 来自助手对话窗口：模板类型与地点、材料、链接等
+    明细一并写入通知与快照，供私聊文案和群聊卡片展示。
+    """
     with transaction.atomic():
         classroom = Classroom.objects.select_for_update().get(pk=classroom.pk)
 
@@ -52,6 +57,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem) -> Notice
             classroom=classroom,
             short_code=short_code,
             status=Notice.STATUS_ACTIVE,
+            template=template,
             current_revision=1,
             created_by=author.username,
         )
@@ -65,6 +71,7 @@ def publish_notice(*, classroom: Classroom, author, item: PublishItem) -> Notice
             source_excerpt=item.evidence,
             due_at=item.due_at,
             remind_at=remind_at,
+            details=details or {},
             group_plan=group_plan if item.audience_type == "group" else None,
             audience_snapshot=[
                 {"student_id": str(m.student_id), "student_no": m.student.student_no, "group_key": m.group_key}

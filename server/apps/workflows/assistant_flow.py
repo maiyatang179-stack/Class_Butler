@@ -1520,7 +1520,7 @@ def _followup_card(draft):
     if action == "revise":
         old = _local(revision.due_at, notice.classroom.timezone).strftime("%m月%d日 %H:%M") if revision.due_at else "未设置"
         new = _local(_load_due(draft.slots), notice.classroom.timezone).strftime("%m月%d日 %H:%M")
-        text = f"要把 {target} 的截止时间从 {old} 改到 {new}"
+        text = f"要把 {target}的截止时间从 {old} 改到 {new}"
     else:
         text = f"要{'取消' if action == 'cancel' else '催办'} {target}"
     return f"{text}，会私聊通知 {count} 位还没完成的同学。"

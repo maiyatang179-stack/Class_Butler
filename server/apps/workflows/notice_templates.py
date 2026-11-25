@@ -101,7 +101,7 @@ KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("exam", ("考试",)),
     ("materials", ("收集", "收取", "缴费", "交钱", "班费", "材料")),
     ("gathering", ("集合", "活动", "开会", "班会")),
-    ("homework", ("作业", "提交")),
+    ("homework", ("作业", "提交", "报告")),
 )
 
 

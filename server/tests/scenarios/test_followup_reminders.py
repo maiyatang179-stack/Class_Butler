@@ -306,3 +306,102 @@ def test_resend_restores_revoked_assignment(notified, frozen_now):
     assert assignment.pk == original_pk and assignment.revoked_at is None
     assert notice.assignment_set.count() == count
     assert not missing_recipients(notice).exists()
+
+def _rejoined(notified, django_user_model):
+    """移出后又恢复的王三（补建 web_user），返回 (notice, 王三用户, assignment)。"""
+    from apps.roster.models import Membership
+
+    notice, _ = notified
+    room = notice.classroom
+    wang_user = django_user_model.objects.create_user("fu_wang", password="pw")
+    wang = Membership.objects.get(classroom=room, student__student_no="S003").student
+    wang.web_user = wang_user
+    wang.save(update_fields=["web_user"])
+    assignment = notice.assignment_set.get(student=wang)
+    return notice, wang_user, assignment
+
+
+def test_rejoined_member_gets_change_message(notified, frozen_now, django_user_model):
+    from apps.workflows.class_actions import send_to_new_members
+
+    notice, wang_user, _ = _rejoined(notified, django_user_model)
+    send_to_new_members(notice, "teacher")
+    dm = DirectMessage.objects.get(recipient=wang_user, kind="change", notice=notice)
+    assert "你已重新加入「交实训报告」，截止" in dm.text
+    assert dm.batch == 0, "第一次恢复使用没用过的编号 0"
+    assert dm.notice_revision == notice.current_revision
+    assert not DirectMessage.objects.filter(recipient=wang_user, kind="new", notice=notice).exists(), (
+        "恢复者不再补发 new 私聊"
+    )
+
+
+def test_rejoin_does_not_affect_new_member_delivery(notified, frozen_now, django_user_model):
+    from apps.roster.models import Membership, Student
+    from apps.workflows.class_actions import send_to_new_members
+
+    notice, wang_user, _ = _rejoined(notified, django_user_model)
+    new_user = django_user_model.objects.create_user("fu_new")
+    student = Student.objects.create(student_no="NEW02", name="再入班同学", web_user=new_user)
+    Membership.objects.create(classroom=notice.classroom, student=student)
+    send_to_new_members(notice, "teacher")
+    assert DirectMessage.objects.filter(recipient=new_user, kind="new", notice=notice).count() == 1
+    assert DirectMessage.objects.filter(recipient=wang_user, kind="change", notice=notice).count() == 1
+
+
+def test_rejoin_after_revision_uses_next_batch(notified, two_classes, frozen_now, django_user_model):
+    from apps.workflows.class_actions import send_to_new_members
+
+    notice, wang_user, _ = _rejoined(notified, django_user_model)
+    revise_notice(
+        notice_id=notice.id, actor="owner_a", actor_user=two_classes.user_a,
+        changes={"due_at": _DUE + timedelta(days=1), "reason": "延期"},
+    )
+    notice.refresh_from_db()
+    notice.assignment_set.filter(student__web_user=wang_user).update(revoked_at=_NOW)
+    send_to_new_members(notice, "teacher")
+    dm = DirectMessage.objects.filter(recipient=wang_user, kind="change", notice=notice).order_by(
+        "notice_revision", "batch"
+    ).last()
+    assert dm.notice_revision == notice.current_revision, "恢复私聊挂当前版本"
+    earlier = DirectMessage.objects.filter(
+        recipient=wang_user, kind="change", notice=notice
+    ).exclude(pk=dm.pk)
+    used = {(d.notice_revision, d.batch) for d in earlier}
+    assert (dm.notice_revision, dm.batch) not in used, "batch 用下一个没有用过的编号"
+
+
+def test_rejoin_is_idempotent_on_repeat(notified, frozen_now, django_user_model):
+    from apps.workflows.class_actions import send_to_new_members
+
+    notice, wang_user, _ = _rejoined(notified, django_user_model)
+    send_to_new_members(notice, "teacher")
+    count = DirectMessage.objects.filter(recipient=wang_user, notice=notice).count()
+    send_to_new_members(notice, "teacher")
+    assert DirectMessage.objects.filter(recipient=wang_user, notice=notice).count() == count
+
+
+def test_rejoin_skips_member_without_web_user(notified, frozen_now):
+    from apps.workflows.class_actions import send_to_new_members
+
+    notice, _ = notified
+    send_to_new_members(notice, "teacher")
+    wang_assignment = notice.assignment_set.get(student__student_no="S003")
+    assert not DirectMessage.objects.filter(assignment=wang_assignment).exists(), (
+        "无账号的恢复者不发私聊、不抛异常"
+    )
+
+
+def test_followup_card_has_no_extra_space(notified, two_classes, frozen_now):
+    from apps.chat.models import AssistantTurn
+    from apps.workflows.assistant_flow import handle_text, start_or_resume
+
+    notice, _ = notified
+    draft = handle_text(
+        start_or_resume(two_classes.user_a),
+        f"{notice.short_code} 延期到明天下午3点",
+        now=_NOW,
+    )
+    card = draft.turns.filter(kind=AssistantTurn.KIND_CARD).last()
+    assert card is not None
+    assert "」的截止时间从" in card.text, "「」」和“的”之间不应有空格"
+    assert "」 的" not in card.text

@@ -50,8 +50,21 @@ def missing_recipients(notice):
 
 
 def send_to_new_members(notice, actor):
+    """补发：新增收件人发 kind=new 私聊，恢复的收件人发 kind=change 私聊。
+
+    恢复的 Assignment 复用原行，发布时 new 私聊已发过、受唯一约束
+    限制补发不出去，改发“你已重新加入”（第 8 批 REQ-D-02）。
+    """
+    from apps.workflows.direct_messages import send_rejoin_message
+
     with transaction.atomic():
         locked = Notice.objects.select_for_update().get(pk=notice.pk)
-        ids = [notice_services.add_recipient(locked, member.student, actor).pk
-               for member in missing_recipients(locked).select_related("student")]
-        return notify_students(notice=locked, kind="new", assignment_ids=ids)
+        existing = set(locked.assignment_set.values_list("pk", flat=True))
+        new_ids = []
+        for member in missing_recipients(locked).select_related("student"):
+            assignment = notice_services.add_recipient(locked, member.student, actor)
+            if assignment.pk in existing:
+                send_rejoin_message(notice=locked, assignment=assignment)
+            else:
+                new_ids.append(assignment.pk)
+        return notify_students(notice=locked, kind="new", assignment_ids=new_ids)

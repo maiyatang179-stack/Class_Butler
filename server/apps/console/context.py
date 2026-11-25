@@ -7,7 +7,7 @@ def workspace(request):
     if not request.user.is_authenticated:
         return {}
     name = request.resolver_match.url_name if request.resolver_match else ""
-    section = "tasks" if name in ("my-tasks", "task-receipt") else "classes"
+    section = "tasks" if name in ("my-tasks", "task-receipt", "task-team") else "classes"
     if name in ("chat-list", "class-chat", "assistant-inbox"):
         section = "chat"
     if name == "assistant-chat":

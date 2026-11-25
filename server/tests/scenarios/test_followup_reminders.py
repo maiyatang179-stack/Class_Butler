@@ -256,7 +256,7 @@ def test_supplement_new_member(notified, two_classes, frozen_now, django_user_mo
     Membership.objects.create(classroom=notice.classroom, student=student)
     client.force_login(two_classes.user_a)
     detail = reverse("console-notice-detail", args=[notice.classroom_id, notice.short_code])
-    assert "补发给 1 位新同学" in client.get(detail).content.decode()
+    assert "补发给 2 位新同学" in client.get(detail).content.decode()
     response = client.post(reverse("console-notice-action", args=[notice.classroom_id, notice.short_code]), {"action": "add_recipients"})
     assert response.status_code == 302
     assert notice.assignment_set.filter(student=student).exists()
@@ -272,6 +272,9 @@ def test_attendance_receipt(notified, frozen_now, template):
     notice.template = template
     notice.save()
     assignment = notice.assignment_set.get(student__student_no="S001")
+    from apps.workflows.notice_templates import done_label, done_state
+    assignment.done_label = done_label(template)
+    assignment.done_state = done_state(template)
     for name, context in [("receipt", {"task": assignment}), ("task_list", {"rows": [assignment]})]:
         assert "我会到场" in render_to_string(f"console/{name}.html", context)
 
@@ -288,3 +291,18 @@ def test_progress_second_pass_does_not_write(notified, two_classes, frozen_now):
     with CaptureQueriesContext(connection) as queries:
         update_followups()
     assert not any(q["sql"].lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE")) for q in queries)
+
+
+
+def test_resend_restores_revoked_assignment(notified, frozen_now):
+    from apps.workflows.class_actions import missing_recipients, send_to_new_members
+    notice, _ = notified
+    assignment = notice.assignment_set.get(student__student_no="S003")
+    original_pk = assignment.pk
+    count = notice.assignment_set.count()
+    assert missing_recipients(notice).filter(student=assignment.student).exists()
+    send_to_new_members(notice, "teacher")
+    assignment.refresh_from_db()
+    assert assignment.pk == original_pk and assignment.revoked_at is None
+    assert notice.assignment_set.count() == count
+    assert not missing_recipients(notice).exists()

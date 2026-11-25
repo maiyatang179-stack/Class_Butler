@@ -238,3 +238,11 @@ def guess_template(text: str) -> str:
         if any(word in text for word in words):
             return key
     return "other"
+
+
+def done_label(template):
+    return "我会到场" if template in ("gathering", "exam") else "我已完成"
+
+
+def done_state(template):
+    return "已确认到场" if template in ("gathering", "exam") else "已完成"

@@ -46,7 +46,7 @@ def missing_recipients(notice):
         members = members.filter(pk__in=TeamMember.objects.filter(
             plan=revision.team_plan, team__name=revision.audience_label,
         ).values("membership_id"))
-    return members.exclude(student_id__in=notice.assignment_set.values("student_id"))
+    return members.exclude(student_id__in=notice.assignment_set.filter(revoked_at__isnull=True).values("student_id"))
 
 
 def send_to_new_members(notice, actor):

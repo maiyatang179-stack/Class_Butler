@@ -26,7 +26,7 @@ from apps.workflows.class_dashboard import (
     temp_teams_overview,
 )
 from apps.workflows.direct_messages import publish_by_text
-from apps.workflows.notice_templates import time_label
+from apps.workflows.notice_templates import done_label, done_state, time_label
 from apps.workflows.web_notices import (
     ack_teacher_notice,
     current_revisions,
@@ -74,6 +74,8 @@ def tasks(request):
         row_list = list(rows)
         for row in row_list:
             row.time_label = time_label(row.notice.template)
+            row.done_label = done_label(row.notice.template)
+            row.done_state = done_state(row.notice.template)
             row.team_info = assignment_team_info(row)
         return render(request, "console/task_list.html",
                       {"rows": row_list, "completed": completed, "now": timezone.now(),
@@ -86,6 +88,8 @@ def tasks(request):
     is_manager = bool(managed_class_ids(request.user))
     for row in rows:
         row.time_label = time_label(row.notice.template)
+        row.done_label = done_label(row.notice.template)
+        row.done_state = done_state(row.notice.template)
         row.team_info = assignment_team_info(row)
     return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
         "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
@@ -138,6 +142,9 @@ def task_team(request, pk):
     ).first()
     if assignment is None:
         raise Http404
+    plan = assignment.notice.team_plan
+    if plan is not None and (not plan.active or (plan.join_deadline and plan.join_deadline <= timezone.now())):
+        return render(request, "console/task_team_closed.html", {"assignment": assignment})
     info = assignment_team_info(assignment)
     if info is None or not info["can_join"]:
         raise Http404
@@ -180,6 +187,10 @@ def assistant_inbox(request):
         .order_by("created_at")
     )
     for message in messages:
+        if message.notice_id:
+            message.done_state = done_state(message.notice.template)
+            if message.assignment_id:
+                message.assignment.done_label = done_label(message.notice.template)
         message.plain_text = _DM_PREFIX_RE.sub("", message.text, count=1)
     return render(request, "console/assistant_inbox.html", {"messages": messages})
 
@@ -246,6 +257,9 @@ def chat(request, class_id):
         message.revision = revisions.get(message.notice_id)
         message.task = assigned.get(message.notice_id)
         if message.notice_id:
+            message.done_state = done_state(message.notice.template)
+            if message.task:
+                message.task.done_label = done_label(message.notice.template)
             message.time_label = time_label(message.notice.template)
             message.publish_by = publish_by_text(message.notice)
     context = {

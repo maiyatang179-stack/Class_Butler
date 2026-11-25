@@ -33,19 +33,16 @@ def test_settings_enable_four_default_validators():
 
 def test_init_dev_data_passwords_satisfy_rules():
     init_script = _load_init_script()
-    password_validation.validate_password(init_script.ADMIN_PASSWORD, user=User(username="admin"))
-    password_validation.validate_password(init_script.DEMO_PASSWORD, user=User(username="owner_a"))
+    for username in ("admin", "owner_a", "zhang_yi"):
+        password = init_script._generate_valid_password(username)
+        password_validation.validate_password(password, user=User(username=username))
 
 
 def test_init_dev_data_keeps_existing_user_password_untouched():
-    from apps.roster.models import Classroom
-
     init_script = _load_init_script()
-    class_a = Classroom.objects.create(name="一班", short_prefix="UTA")
-    class_b = Classroom.objects.create(name="二班", short_prefix="UTB")
-    existing = User.objects.create_user("owner_a", password="keep-untouched-2026")
+    existing = User.objects.create_user("lin_laoshi", password="keep-untouched-2026")
     original = existing.password
 
-    init_script.ensure_web_users(class_a=class_a, class_b=class_b)
+    init_script.ensure_user("lin_laoshi", "林老师", {})
     existing.refresh_from_db()
     assert existing.password == original

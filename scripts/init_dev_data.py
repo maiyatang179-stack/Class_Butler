@@ -4,16 +4,18 @@
     python ../scripts/init_dev_data.py
 
 创建内容：
-- 1 个管理员、2 位老师、2 位学委、9 名学生账号、2 个班级（物流一班/计算机二班）
-- 林老师同时管理两个班，演示“管多个班要先选班”
+- 1 个管理员、2 位老师、2 位学委、10 名学生账号、2 个班级（物流一班/计算机二班）
+- 林班主任同时管理两个班，演示“管多个班要先选班”
 - 物流一班有长期小组方案（部分已分组、部分未分组）
 - 六类演示通知：交作业（进行中）、集合（进行中、有人回执“我会到场”）、
   已逾期且有人未完成、学委代老师发布、按小组发、临时组队（自选、截止在未来）
 
 幂等规则：已存在的数据按自然键跳过，不重复创建，也不修改已有用户的密码。
 演示账号写入 %LOCALAPPDATA%\\ClassButler\\网站演示账号.txt（可用环境变量
-CLASS_DEMO_ACCOUNT_FILE 覆盖路径）；已有账号文件中记录的密码继续沿用，
-保证文件与数据库一致。脚本不会在终端或日志里输出任何密码。
+CLASS_DEMO_ACCOUNT_FILE 覆盖路径）；账号文件为合并写入：原有账号行
+（含 campus_* 等无关账号）原样保留，仅把新账号追加在末尾。已有账号
+文件中记录的密码继续沿用，保证文件与数据库一致。脚本不会在终端或
+日志里输出任何密码。
 """
 
 import os
@@ -52,9 +54,9 @@ FIXTURES = os.path.join(
 
 STAFF = [
     # (显示名, 用户名, 文件角色列, 班级前缀与 ClassRole)
-    ("林老师", "lin_laoshi", "老师", (("WL", ClassRole.ROLE_TEACHER), ("JS", ClassRole.ROLE_TEACHER))),
+    ("林班主任", "lin_laoshi", "老师", (("WL", ClassRole.ROLE_TEACHER), ("JS", ClassRole.ROLE_TEACHER))),
     ("魏老师", "wei_laoshi", "老师", (("JS", ClassRole.ROLE_TEACHER),)),
-    ("陈学委", "chen_xuewei", "学委", (("WL", ClassRole.ROLE_MONITOR),)),
+    ("陈班长", "chen_xuewei", "学委", (("WL", ClassRole.ROLE_MONITOR),)),
     ("赵学委", "zhao_xuewei", "学委", (("JS", ClassRole.ROLE_MONITOR),)),
 ]
 
@@ -66,10 +68,10 @@ STUDENTS = [
     ("赵四", "zhao_si", "S004"),
     ("钱五", "qian_wu", "S005"),
     ("孙一", "js_sun_yi", "S101"),
-    ("李二", "js_li_er", "S102"),
+    ("李小二", "js_li_er", "S102"),
     ("周三", "js_zhou_san", "S103"),
     ("吴四", "js_wu_si", "S104"),
-    ("周同学", "zhou_tongxue", "X001"),
+    ("周跨", "zhou_tongxue", "X001"),
 ]
 
 PLAN_TITLE = "课堂小组"
@@ -83,15 +85,25 @@ def _default_account_file() -> str:
     return os.path.join(local, "ClassButler", "网站演示账号.txt")
 
 
+def _read_raw_lines(path: str) -> list[str]:
+    """读账号文件的全部原始行（自动去 BOM、兼容任意行尾）；不存在返回空列表。"""
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return []
+
+
+def _username_of(line: str) -> str | None:
+    """取数据行第 2 列用户名；列数不足时返回 None（合并键判据宽于密码判据）。"""
+    parts = line.split()
+    return parts[1] if len(parts) >= 2 else None
+
+
 def _load_account_rows(path: str) -> dict:
     """解析已有账号文件，返回 用户名 → 密码明文 映射（无记录的行跳过）。"""
     mapping: dict = {}
-    try:
-        with open(path, encoding="utf-8-sig") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return mapping
-    for line in lines[2:]:
+    for line in _read_raw_lines(path)[2:]:
         parts = line.split()
         if len(parts) < 3 or parts[2] == UNKNOWN_PASSWORD:
             continue
@@ -203,7 +215,7 @@ def ensure_staff_accounts(old_passwords: dict, classrooms: dict):
         rows.append((display, username, password, role_label))
         users[username] = user
     if created_roles:
-        print(f"[OK] 老师与学委角色已就绪（新增 {created_roles} 条，林老师管理两个班）")
+        print(f"[OK] 老师与学委角色已就绪（新增 {created_roles} 条，林班主任管理两个班）")
     else:
         print("[SKIP] 老师与学委角色均已存在")
     return rows, users
@@ -356,17 +368,33 @@ def ensure_notices(class_a: Classroom, class_b: Classroom, users: dict):
     return notice
 
 
-def write_account_file(path: str, rows) -> None:
+def write_account_file(path: str, rows) -> int:
+    """合并写入账号文件：原有行（含无关账号、空行、残缺行）原样保留，
+    仅把用户名未出现在原文件中的新账号行追加在末尾。返回追加行数。
+    """
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
-    lines = [ACCOUNT_TITLE, "  ".join(ACCOUNT_COLUMNS)]
-    lines += ["  ".join(row) for row in rows]
+    raw = _read_raw_lines(path)
+    if len(raw) < 2:
+        head = [ACCOUNT_TITLE, "  ".join(ACCOUNT_COLUMNS)]
+        kept: list[str] = []
+        known_usernames: set = set()
+    else:
+        head = raw[:2]
+        kept = raw[2:]
+        known_usernames = {
+            username for username in (_username_of(line) for line in kept)
+            if username is not None
+        }
+    added = ["  ".join(row) for row in rows if row[1] not in known_usernames]
+    lines = head + kept + added
     content = "\r\n".join(lines) + "\r\n"
     try:
         with open(path, "w", encoding="utf-8-sig", newline="") as fh:
             fh.write(content)
     except OSError as exc:
         raise SystemExit(f"演示账号文件写入失败：{exc}") from exc
+    return len(added)
 
 
 def main(account_file=None) -> None:
@@ -389,7 +417,11 @@ def main(account_file=None) -> None:
     ensure_team_plan(class_a)
     ensure_notices(class_a, class_b, users)
 
-    write_account_file(path, rows)
+    added = write_account_file(path, rows)
+    if added:
+        print(f"[OK] 演示账号文件已合并（追加 {added} 行，原有账号行已保留）")
+    else:
+        print("[SKIP] 演示账号文件无需追加")
     print("\n初始化完成。")
     print(f"演示账号文件：{path}")
 

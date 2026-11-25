@@ -241,3 +241,95 @@ class TestAccountFile:
         monkeypatch.setenv("CLASS_DEMO_ACCOUNT_FILE", str(target))
         init_dev_data.main()
         assert target.exists()
+
+_FOREIGN_CONTENT = (
+    "本机班务网站演示账号\r\n"
+    "显示名  用户名  密码  角色\r\n"
+    "林老师  campus_teacher  c-teacher-pw  老师\r\n"
+    "陈学委  campus_rep  c-rep-pw\r\n"
+    "周同学  campus_student  c-student-pw  学生\r\n"
+    "\r\n"
+    "这行不完整\r\n"
+)
+
+
+def _seed_foreign_account_file(path, extra_line=None):
+    content = _FOREIGN_CONTENT
+    if extra_line is not None:
+        content = content + extra_line
+    path.write_bytes(content.encode("utf-8-sig"))
+
+
+class TestAccountFileMerge:
+    def test_merge_preserves_unrelated_account_lines(self, db, frozen_now, account_file):
+        _seed_foreign_account_file(account_file)
+        _run({"account_file": account_file})
+        text = account_file.read_text(encoding="utf-8-sig")
+        lines = text.splitlines()
+        assert "林老师  campus_teacher  c-teacher-pw  老师" in lines
+        assert "陈学委  campus_rep  c-rep-pw" in lines
+        assert "周同学  campus_student  c-student-pw  学生" in lines
+        assert "这行不完整" in lines
+        assert "" in lines
+        body = lines[2:]
+        usernames = {
+            username for username in (init_dev_data._username_of(line) for line in body)
+            if username is not None
+        }
+        demo_usernames = (
+            {init_dev_data.ADMIN_USERNAME}
+            | {username for _d, username, _no in init_dev_data.STUDENTS}
+            | {username for _d, username, _r, _c in init_dev_data.STAFF}
+        )
+        assert demo_usernames <= usernames, "全部演示账号行都应在文件中"
+        campus_idx = [
+            i for i, line in enumerate(body)
+            if line.startswith(("林老师  campus", "陈学委  campus", "周同学  campus"))
+        ]
+        assert campus_idx and max(campus_idx) < len(body) - len(demo_usernames) + 3, (
+            "campus_* 行应位于演示追加行之前"
+        )
+
+    def test_merge_keeps_existing_demo_line_unchanged_and_password_valid(
+        self, db, frozen_now, account_file
+    ):
+        from django.contrib.auth.models import User
+
+        _run({"account_file": account_file})
+        first = _parse_account_rows(account_file)[2]
+        _run({"account_file": account_file})
+        second = _parse_account_rows(account_file)[2]
+        assert ["  ".join(row) for row in second] == ["  ".join(row) for row in first]
+        for _display, username, password, _role in second:
+            assert User.objects.get(username=username).check_password(password)
+
+    def test_merge_second_run_file_bytes_unchanged(self, db, frozen_now, account_file):
+        _seed_foreign_account_file(account_file)
+        _run({"account_file": account_file})
+        first = account_file.read_bytes()
+        _run({"account_file": account_file})
+        assert account_file.read_bytes() == first
+
+    def test_merged_account_file_display_names_unique(self, db, frozen_now, account_file):
+        _seed_foreign_account_file(account_file)
+        _run({"account_file": account_file})
+        body = account_file.read_text(encoding="utf-8-sig").splitlines()[2:]
+        names = [line.split()[0] for line in body if line.split()]
+        assert len(names) == len(set(names)), f"显示名不得重复，实际 {names}"
+        assert "林班主任" in names and "林老师" in names
+        assert "陈班长" in names and "陈学委" in names
+        assert "周跨" in names and "周同学" in names
+        assert names.count("李二") == 1 and "李小二" in names
+
+    def test_merge_placeholder_line_stays_stable(self, db, frozen_now, account_file):
+        _seed_foreign_account_file(
+            account_file,
+            extra_line="占位  demo_ghost  （未记录，沿用创建时的密码）  学生\r\n",
+        )
+        _run({"account_file": account_file})
+        text = account_file.read_text(encoding="utf-8-sig")
+        ghost_lines = [
+            line for line in text.splitlines() if "demo_ghost" in line
+        ]
+        assert len(ghost_lines) == 1, "占位行原样保留、不重复追加"
+        assert ghost_lines[0] == "占位  demo_ghost  （未记录，沿用创建时的密码）  学生"

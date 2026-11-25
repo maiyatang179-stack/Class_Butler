@@ -10,6 +10,7 @@
 {% if can_remind or can_manage %}
 <div class="card">
   <h3>操作</h3>
+  {% if can_manage and new_member_count %}<form method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">{% csrf_token %}<input type="hidden" name="action" value="add_recipients"><button class="btn">补发给 {{ new_member_count }} 位新同学</button></form>{% endif %}
   {% if can_manage %}
   <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
     {% csrf_token %}

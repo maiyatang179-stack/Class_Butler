@@ -1491,8 +1491,9 @@ def _followup_command(text, now=None, tz_name="Asia/Shanghai"):
     if not match:
         return None
     has_time = parse_when(text, now or timezone.now(), tz_name) is not None
-    action = ("revise" if has_time or any(word in text for word in ("延期", "改到", "改时间"))
-              else "cancel" if "取消" in text else "remind" if "催" in text or "提醒" in text else None)
+    action = ("revise" if any(word in text for word in ("延期", "改到", "改时间"))
+              else "cancel" if "取消" in text else "remind" if "催" in text or "提醒" in text
+              else "revise" if has_time else None)
     return (match.group().upper(), action) if action else None
 
 

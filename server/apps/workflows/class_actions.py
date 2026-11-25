@@ -34,3 +34,24 @@ def mark_assignment(notice, assignment_id, mark, actor):
         return False
     manual_mark(assignment, mark, actor)
     return True
+
+
+def missing_recipients(notice):
+    from apps.roster.models import Membership, TeamMember
+    members = Membership.objects.filter(classroom=notice.classroom, active=True)
+    if notice.status != Notice.STATUS_ACTIVE:
+        return members.none()
+    revision = notice.noticerevision_set.order_by("revision").first()
+    if revision.audience_label:
+        members = members.filter(pk__in=TeamMember.objects.filter(
+            plan=revision.team_plan, team__name=revision.audience_label,
+        ).values("membership_id"))
+    return members.exclude(student_id__in=notice.assignment_set.values("student_id"))
+
+
+def send_to_new_members(notice, actor):
+    with transaction.atomic():
+        locked = Notice.objects.select_for_update().get(pk=notice.pk)
+        ids = [notice_services.add_recipient(locked, member.student, actor).pk
+               for member in missing_recipients(locked).select_related("student")]
+        return notify_students(notice=locked, kind="new", assignment_ids=ids)

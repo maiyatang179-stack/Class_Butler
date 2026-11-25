@@ -1,5 +1,6 @@
 """第 7 批：手动催办与到点提醒的私聊投递、节流与版本级幂等。"""
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -206,7 +207,10 @@ def test_assistant_followup_permissions(notified, two_classes, frozen_now, djang
     ("取消CW-013", "cancel"), ("催一下CW-013", "remind"),
     ("CW-013延期到周五18点", "revise"), ("把CW-013改到明天下午3点", "revise"),
     ("CW-013 延期到周五18点，提前2小时提醒", "revise"),
-    ("CW-013周五18点，提醒", "revise"),
+    ("CW-013周五18点，提醒", "remind"),
+    ("取消 CW-013 明天的集合", "cancel"),
+    ("催一下 CW-013，周五就截止了", "remind"),
+    ("CW-013周五18点", "revise"),
 ])
 def test_followup_command_without_spaces(text, action, frozen_now):
     from apps.workflows.assistant_flow import _followup_command
@@ -238,3 +242,49 @@ def test_followup_preserves_publish_draft(notified, two_classes, frozen_now, pro
         assert result.intent == "publish"
         assert result.slots["title"] == "原来的通知"
         assert "pending_followup" not in result.slots
+
+
+
+def test_supplement_new_member(notified, two_classes, frozen_now, django_user_model, client):
+    from django.urls import reverse
+
+    from apps.roster.models import Membership, Student
+    from apps.workflows.class_actions import missing_recipients
+    notice, _ = notified
+    user = django_user_model.objects.create_user("new_member")
+    student = Student.objects.create(student_no="NEW01", name="新同学", web_user=user)
+    Membership.objects.create(classroom=notice.classroom, student=student)
+    client.force_login(two_classes.user_a)
+    detail = reverse("console-notice-detail", args=[notice.classroom_id, notice.short_code])
+    assert "补发给 1 位新同学" in client.get(detail).content.decode()
+    response = client.post(reverse("console-notice-action", args=[notice.classroom_id, notice.short_code]), {"action": "add_recipients"})
+    assert response.status_code == 302
+    assert notice.assignment_set.filter(student=student).exists()
+    assert DirectMessage.objects.filter(notice=notice, recipient=user, kind="new").count() == 1
+    assert not missing_recipients(notice).exists()
+    assert "补发给" not in client.get(detail).content.decode()
+
+
+@pytest.mark.parametrize("template", ["gathering", "exam"])
+def test_attendance_receipt(notified, frozen_now, template):
+    from django.template.loader import render_to_string
+    notice, _ = notified
+    notice.template = template
+    notice.save()
+    assignment = notice.assignment_set.get(student__student_no="S001")
+    for name, context in [("receipt", {"task": assignment}), ("task_list", {"rows": [assignment]})]:
+        assert "我会到场" in render_to_string(f"console/{name}.html", context)
+
+
+def test_progress_second_pass_does_not_write(notified, two_classes, frozen_now):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from apps.chat.models import ChatMessage
+    from apps.console.assistant import update_followups
+    notice, _ = notified
+    ChatMessage.objects.create(classroom=notice.classroom, author=two_classes.user_a, notice=notice, text="通知", request_id=uuid.uuid4())
+    update_followups()
+    with CaptureQueriesContext(connection) as queries:
+        update_followups()
+    assert not any(q["sql"].lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE")) for q in queries)

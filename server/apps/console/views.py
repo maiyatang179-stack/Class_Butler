@@ -138,6 +138,7 @@ def notice_detail(request, class_id, code):
             "revisions": data["revisions"],
             "assignments": data["assignments"],
             "counts": data["counts"],
+            "new_member_count": class_actions.missing_recipients(notice).count() if can_manage_class(request.user, classroom) else 0,
             "can_manage": can_manage_class(request.user, classroom),
             "can_remind": can_remind(request.user, classroom),
         },
@@ -162,6 +163,10 @@ def notice_action(request, class_id, code):
     data = form.cleaned_data
     action = data["action"]
     actor = request.user.username
+
+    if action == "add_recipients":
+        class_actions.send_to_new_members(notice, actor)
+        return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "revise":
         changes = {}

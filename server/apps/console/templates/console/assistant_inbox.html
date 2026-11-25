@@ -12,7 +12,7 @@
 {% elif m.notice and m.notice.status == "closed" %}<span class="tag tag-muted">已归档</span>
 {% elif m.kind == "new" or m.kind == "remind" %}{% if m.assignment %}
 {% if m.assignment.revoked_at %}<span class="tag tag-muted">已不需要处理</span>
-{% elif m.assignment.done_at %}<span class="tag tag-ok">已完成</span>
+{% elif m.assignment.done_at %}<span class="tag tag-ok">{% if m.notice.template == "gathering" or m.notice.template == "exam" %}已确认到场{% else %}已完成{% endif %}</span>
 {% else %}{% include "console/receipt.html" with task=m.assignment %}{% endif %}
 {% endif %}{% endif %}
 </div></article>

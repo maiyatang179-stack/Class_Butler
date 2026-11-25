@@ -97,7 +97,7 @@ _KIND_TEXT = {
 }
 
 
-def notify_students(*, notice, kind: str, text: str | None = None, batch: int = 0) -> DeliveryReport:
+def notify_students(*, notice, kind: str, text: str | None = None, batch: int = 0, assignment_ids=None) -> DeliveryReport:
     """给该通知所有未撤销任务的学生各发一条私聊。
 
     kind 为 change、cancel 或 remind 时只投递尚未完成（done_at 为空）的学生；
@@ -106,6 +106,8 @@ def notify_students(*, notice, kind: str, text: str | None = None, batch: int = 
     batch 为第 7 批新增的批次号：0 留给到点提醒，手动催办从 1 起。
     """
     assignments = notice.assignment_set.filter(revoked_at__isnull=True).select_related("student__web_user")
+    if assignment_ids is not None:
+        assignments = assignments.filter(pk__in=assignment_ids)
     if kind in ("change", "cancel", "remind"):
         assignments = assignments.filter(done_at__isnull=True)
     rendered = text if text is not None else _KIND_TEXT[kind](notice)

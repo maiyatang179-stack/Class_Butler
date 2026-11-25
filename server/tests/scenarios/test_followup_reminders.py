@@ -1,0 +1,138 @@
+"""第 7 批：手动催办与到点提醒的私聊投递、节流与版本级幂等。"""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from apps.chat.models import DirectMessage
+from apps.notices.models import Notice, NoticeRevision
+from apps.workflows.followups import RemindError, remind_notice, send_due_reminders
+from apps.workflows.publish_notice import PublishItem, publish_notice
+from apps.workflows.revise_notice import revise_notice
+
+pytestmark = pytest.mark.django_db
+
+_NOW = datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
+_DUE = _NOW + timedelta(days=2)
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: _NOW)
+    return _NOW
+
+
+@pytest.fixture
+def notified(two_classes, django_user_model, frozen_now):
+    """发一条带账号学生的通知：张一未完成、李二已完成、王三被移出名单。"""
+    from apps.notices.models import Assignment
+    from apps.roster.models import Membership
+
+    room = two_classes.class_a
+    zhang_user = django_user_model.objects.create_user("fu_zhang", password="pw")
+    zhang = Membership.objects.get(classroom=room, student__student_no="S001").student
+    zhang.web_user = zhang_user
+    zhang.save(update_fields=["web_user"])
+    li_user = django_user_model.objects.create_user("fu_li", password="pw")
+    li = Membership.objects.get(classroom=room, student__student_no="S002").student
+    li.web_user = li_user
+    li.save(update_fields=["web_user"])
+
+    notice = publish_notice(
+        classroom=room, author=two_classes.user_a,
+        item=PublishItem("交实训报告", "class", "", _DUE, 60, "交实训报告"),
+    )
+    Assignment.objects.filter(notice=notice, student=li).update(done_at=_NOW)
+    wang = Membership.objects.get(classroom=room, student__student_no="S003").student
+    Assignment.objects.filter(notice=notice, student=wang).update(revoked_at=_NOW)
+    return notice, zhang_user
+
+
+def test_remind_only_reaches_unfinished_students(notified, frozen_now):
+    """催办只发给未完成且未被移出名单的学生，并写 nudged_at。"""
+    notice, zhang_user = notified
+    from apps.notices.models import Assignment
+
+    sent = remind_notice(notice, "owner_a", None, now=_NOW)
+    assert sent == 1, "只有张一（未完成且有账号）收到催办私聊"
+    dm = DirectMessage.objects.get(kind="remind", notice=notice)
+    assert dm.recipient == zhang_user
+    assert dm.batch == 1, "手动催办批次从 1 起"
+    assert dm.text == f"【物流一班｜{notice.short_code}】提醒：交实训报告还没完成，截止 11月27日 17:00。"
+    assert dm.notice_revision == notice.current_revision
+    assert Assignment.objects.get(notice=notice, student__student_no="S001").nudged_at == _NOW
+    assert Assignment.objects.get(notice=notice, student__student_no="S002").nudged_at is None, (
+        "已完成的学生不写 nudged_at"
+    )
+
+
+def test_remind_twice_within_30_minutes_rejected(notified, frozen_now):
+    """连续催办两次，第二次被拦下。"""
+    notice, _zhang = notified
+    remind_notice(notice, "owner_a", None, now=_NOW)
+    with pytest.raises(RemindError) as exc:
+        remind_notice(notice, "owner_a", None, now=_NOW + timedelta(minutes=10))
+    assert "刚催办过，请 30 分钟后再试" in exc.value.message
+    assert DirectMessage.objects.filter(kind="remind", notice=notice).count() == 1
+
+
+def test_remind_again_after_30_minutes_increments_batch(notified, frozen_now):
+    """过了 30 分钟可以再催一次，batch 递增。"""
+    notice, zhang_user = notified
+    remind_notice(notice, "owner_a", None, now=_NOW)
+    remind_notice(notice, "owner_a", None, now=_NOW + timedelta(minutes=31))
+    dms = DirectMessage.objects.filter(kind="remind", notice=notice).order_by("batch")
+    assert [d.batch for d in dms] == [1, 2]
+    assert all(d.recipient == zhang_user for d in dms)
+
+
+def test_due_reminder_sent_once_per_revision(notified, frozen_now):
+    """到点提醒 batch=0 只发一次。"""
+    notice, zhang_user = notified
+    revision = notice.noticerevision_set.get(revision=1)
+    remind_at = _NOW - timedelta(minutes=5)
+    NoticeRevision.objects.filter(pk=revision.pk).update(remind_at=remind_at)
+
+    assert send_due_reminders(now=_NOW) == 1
+    assert send_due_reminders(now=_NOW + timedelta(minutes=1)) == 0, "同一版本只发一次"
+    dm = DirectMessage.objects.get(kind="remind", notice=notice, batch=0)
+    assert dm.recipient == zhang_user
+    assert dm.notice_revision == 1
+
+
+def test_due_reminder_resends_after_revision(notified, two_classes, frozen_now):
+    """修订导致版本号变化后，新版本会再提醒。"""
+    notice, zhang_user = notified
+    NoticeRevision.objects.filter(notice=notice, revision=1).update(remind_at=_NOW - timedelta(minutes=5))
+    assert send_due_reminders(now=_NOW) == 1
+
+    revise_notice(
+        notice_id=notice.id, actor="owner_a", actor_user=two_classes.user_a,
+        changes={"due_at": _DUE + timedelta(days=1), "reason": "延期"},
+        remind_before_minutes=60,
+    )
+    notice.refresh_from_db()
+    new_revision = notice.noticerevision_set.get(revision=notice.current_revision)
+    NoticeRevision.objects.filter(pk=new_revision.pk).update(remind_at=_NOW - timedelta(minutes=1))
+    assert send_due_reminders(now=_NOW) == 1, "新版本会重新发到点提醒"
+    dm = DirectMessage.objects.get(kind="remind", notice=notice, batch=0, notice_revision=2)
+    assert dm.recipient == zhang_user
+
+
+def test_due_reminder_skips_cancelled_and_closed(notified, frozen_now):
+    """已取消、已归档的通知不发到点提醒。"""
+    notice, _zhang = notified
+    NoticeRevision.objects.filter(notice=notice, revision=1).update(remind_at=_NOW - timedelta(minutes=5))
+    for status in ("cancelled", "closed"):
+        Notice.objects.filter(pk=notice.pk).update(status=status)
+        assert send_due_reminders(now=_NOW) == 0, f"{status} 的通知不发到点提醒"
+        assert not DirectMessage.objects.filter(kind="remind", notice=notice, batch=0).exists()
+
+
+def test_remind_inactive_notice_raises(notified, frozen_now):
+    """已取消/归档的通知手动催办返回 409 文案。"""
+    notice, _zhang = notified
+    Notice.objects.filter(pk=notice.pk).update(status="cancelled")
+    with pytest.raises(RemindError) as exc:
+        remind_notice(notice, "owner_a", None, now=_NOW)
+    assert "无法催办" in exc.value.message

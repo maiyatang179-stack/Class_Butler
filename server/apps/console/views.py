@@ -6,7 +6,6 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from apps.console import selectors
@@ -18,6 +17,7 @@ from apps.roster.models import Membership, Team
 from apps.roster.permissions import can_manage_class, can_remind, is_admin
 from apps.roster.selectors import active_class_plan, team_of
 from apps.workflows import class_actions
+from apps.workflows.followups import RemindError, remind_notice
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
 
@@ -193,7 +193,10 @@ def notice_action(request, class_id, code):
     if action == "remind":
         if notice.status != notice.STATUS_ACTIVE:
             return render(request, "console/error.html", {"message": "通知已取消或归档，无法催办"}, status=409)
-        notice.assignment_set.filter(done_at__isnull=True, revoked_at__isnull=True).update(nudged_at=timezone.now())
+        try:
+            remind_notice(notice, actor=actor, actor_user=request.user)
+        except RemindError as e:
+            return render(request, "console/error.html", {"message": e.message}, status=e.status)
         return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
 
     if action == "close":

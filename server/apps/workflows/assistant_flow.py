@@ -16,7 +16,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
+from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage
 from apps.notices.models import Notice, NoticeRevision
 from apps.roster.models import ClassRole, Classroom, Membership, Team, TeamMember
 from apps.roster.permissions import can_manage_class, can_publish, can_remind, is_monitor, managed_class_ids
@@ -1138,7 +1138,7 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
     with transaction.atomic():
         locked = AssistantDraft.objects.select_for_update().get(pk=draft.pk)
         if locked.status == AssistantDraft.STATUS_PUBLISHED:
-            return ConfirmResult(locked.notice, _dm_count(locked.notice))
+            return ConfirmResult(locked.notice, _publish_result_text(locked.notice)[1])
         if locked.status != AssistantDraft.STATUS_CONFIRMING:
             raise FlowError("NOT_CONFIRMING", "必填项还没补齐，暂时不能发布")
         if not can_publish(user, locked.classroom):
@@ -1296,17 +1296,16 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             locked.notice = notice
             locked.asking = ""
             locked.save(update_fields=["status", "notice", "asking", "updated_at"])
-            sent = _dm_count(notice)
             remaining = [entry.get("title", "") for entry in (locked.queue or [])]
+            index = int(locked.slots.get("queue_index") or 1) if remaining else None
+            text, sent = _publish_result_text(notice, index=index)
             if remaining:
-                index = int(locked.slots.get("queue_index") or 1)
                 _say(locked, AssistantTurn.ROLE_ASSISTANT,
-                     f"已发布第 {index} 项，已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。"
-                     f"还有 {len(remaining)} 项：{'、'.join(remaining)}",
+                     f"{text}还有 {len(remaining)} 项：{'、'.join(remaining)}",
                      list(QUEUE_NEXT_CHOICES), kind=AssistantTurn.KIND_PUBLISHED)
             else:
                 _say(locked, AssistantTurn.ROLE_ASSISTANT,
-                     f"已发给 {sent} 位同学，并在{locked.classroom.name}群里发了通知。",
+                     text,
                      kind=AssistantTurn.KIND_PUBLISHED)
             return ConfirmResult(notice, sent)
     if stale_audience:
@@ -1330,8 +1329,29 @@ def discard(draft: AssistantDraft) -> AssistantDraft:
     return draft
 
 
-def _dm_count(notice) -> int:
-    return DirectMessage.objects.filter(notice=notice, kind="new").count()
+def _publish_result_text(notice, index: int | None = None) -> tuple[str, int]:
+    """发布结果文案：人数按该通知未撤销 Assignment 数（待办人数）计，
+    不按私聊条数计——名册里没有网站账号的学生收不到私聊但有待办。
+
+    有人没有账号时句末追加提示：名字按学号升序取 Student.name，
+    最多列 3 个（顿号分隔），超过 3 个写“第一个名字等 J 位”。
+    """
+    rows = list(
+        notice.assignment_set.filter(revoked_at__isnull=True)
+        .select_related("student__web_user")
+        .order_by("student__student_no")
+    )
+    count = len(rows)
+    prefix = f"已发布第 {index} 项，" if index is not None else ""
+    text = f"{prefix}已发布给 {count} 位同学，并在{notice.classroom.name}群里发了通知。"
+    missing = [r.student for r in rows if r.student.web_user is None]
+    if missing:
+        if len(missing) > 3:
+            names = f"{missing[0].name}等 {len(missing)} 位"
+        else:
+            names = "、".join(s.name for s in missing)
+        text += f"其中 {len(missing)} 位（{names}）还没有网站账号，暂时收不到私聊。"
+    return text, count
 
 
 def _advance(draft: AssistantDraft, now: datetime) -> None:

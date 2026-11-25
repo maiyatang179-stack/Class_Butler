@@ -1,6 +1,7 @@
 """init_dev_data.py 演示数据脚本测试：幂等、数据形状、账号文件与密码保密。"""
 
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -177,12 +178,14 @@ class TestInitDevDataShape:
         assert homework.noticerevision_set.get(revision=1).due_at > now
 
         gathering = Notice.objects.filter(
-            classroom__short_prefix="WL", noticerevision__title="周五操场集合"
+            classroom__short_prefix="WL", noticerevision__title="操场集合"
         ).get()
         assert gathering.template == "gathering"
         assert Assignment.objects.filter(
             notice=gathering, student__student_no="S001", ack_at__isnull=False
         ).exists()
+        gathering_rev = gathering.noticerevision_set.get(revision=1)
+        assert gathering_rev.due_at == now + timedelta(days=3)
 
         overdue = Notice.objects.filter(
             classroom__short_prefix="WL", noticerevision__title="交上周实验作业"

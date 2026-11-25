@@ -36,6 +36,26 @@ def student_user(two_classes, django_user_model):
     return user
 
 
+def _bind_accounts(classroom, exclude_nos: set = ()) -> list:
+    """给班级名册学生批量绑定网站账号（跳过 exclude_nos 学号），返回用户列表。"""
+    from django.contrib.auth.models import User
+
+    users = []
+    rows = Membership.objects.filter(
+        classroom=classroom, active=True
+    ).select_related("student")
+    for row in rows:
+        if row.student.student_no in exclude_nos:
+            continue
+        user = User.objects.create_user(
+            f"macct_{row.student.student_no.lower()}", password="pw"
+        )
+        row.student.web_user = user
+        row.student.save(update_fields=["web_user"])
+        users.append(user)
+    return users
+
+
 def _schema_item(title, due, evidence, remind=None, submit_method=None, location=None):
     from apps.interpretation.schemas import PublishItem as SchemaItem
 
@@ -248,6 +268,7 @@ def test_multi_items_first_lacking_due_asks_not_rule_time(two_classes, frozen_no
     规则本可从整句解析出“明天下午3点”与“教1-222”（均属第 2 项），
     不得补给第 1 项。
     """
+
     items = [
         _schema_item("开班会", "2026-11-24T08:00:00+08:00", "开班会"),  # 已过（北京 8 点）
         _schema_item("交社会实践登记表", "2026-11-25T15:00:00+08:00",
@@ -264,3 +285,45 @@ def test_multi_items_first_lacking_due_asks_not_rule_time(two_classes, frozen_no
     assert not draft.slots.get("location"), "规则提取的地点（属第 2 项）不得混入第 1 项"
     assert draft.slots["queue_total"] == 2
     assert len(draft.queue) == 1
+
+def test_multi_item_publish_result_counts_assignments(
+    two_classes, frozen_now, monkeypatch
+):
+    """多事项·全有账号：发布结果按待办人数计，且不出现无账号提示句。"""
+    _bind_accounts(two_classes.class_a)
+    _install_fake(monkeypatch, THREE_ITEMS())
+    draft = start_or_resume(two_classes.user_a)
+    draft = handle_text(
+        draft, "交实验报告、交读书笔记、带身份证复印件", frozen_now,
+        ai_items=prefetch_ai(
+            two_classes.user_a, "交实验报告、交读书笔记、带身份证复印件", frozen_now
+        ),
+    )
+    r1 = _confirm_current(draft, two_classes.user_a, frozen_now)
+    assert r1.sent == 7
+    pub = draft.turns.filter(role="assistant", kind="published").last()
+    assert "已发布第 1 项，已发布给 7 位同学，并在物流一班群里发了通知。" in pub.text
+    assert "还没有网站账号" not in pub.text
+
+
+def test_multi_item_publish_result_notes_missing_accounts(
+    two_classes, frozen_now, monkeypatch
+):
+    """多事项·有人没账号：前缀+主句+无账号提示+剩余项尾巴整段拼接。"""
+    _bind_accounts(two_classes.class_a, exclude_nos={"007"})
+    _install_fake(monkeypatch, THREE_ITEMS())
+    draft = start_or_resume(two_classes.user_a)
+    draft = handle_text(
+        draft, "交实验报告、交读书笔记、带身份证复印件", frozen_now,
+        ai_items=prefetch_ai(
+            two_classes.user_a, "交实验报告、交读书笔记、带身份证复印件", frozen_now
+        ),
+    )
+    r1 = _confirm_current(draft, two_classes.user_a, frozen_now)
+    assert r1.sent == 7
+    pub = draft.turns.filter(role="assistant", kind="published").last()
+    assert (
+        "已发布第 1 项，已发布给 7 位同学，并在物流一班群里发了通知。"
+        "其中 1 位（陈小零）还没有网站账号，暂时收不到私聊。"
+        "还有 2 项：交读书笔记、带身份证复印件" in pub.text
+    )

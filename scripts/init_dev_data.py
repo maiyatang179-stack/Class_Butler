@@ -335,7 +335,7 @@ def ensure_notices(class_a: Classroom, class_b: Classroom, users: dict):
 
     gathering = _publish_if_absent(
         class_a, users["lin_laoshi"],
-        title="周五操场集合", template="gathering",
+        title="操场集合", template="gathering",
         due_at=now + timedelta(days=3), location="操场",
     )
     if gathering is not None:

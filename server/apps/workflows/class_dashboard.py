@@ -55,7 +55,7 @@ def assignment_team_info(assignment, now=None) -> dict | None:
         info["team_count"] = TeamMember.objects.filter(team=team).count()
     else:
         info["can_join"] = (
-            plan.mode == "self"
+            plan.scope == "notice" and plan.mode == "self"
             and (plan.join_deadline is None or now < plan.join_deadline)
         )
     return info

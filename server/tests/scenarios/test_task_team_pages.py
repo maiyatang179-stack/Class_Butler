@@ -162,7 +162,35 @@ def test_cancel_notice_deactivates_temp_plan(two_classes, frozen_now, client, dj
     assert cancel_notice(notice, "teacher", two_classes.user_a) is True
     plan.refresh_from_db()
     assert plan.active is False, "取消通知后临时方案失效"
-    assert client.get(reverse("task-team", args=[assignment.pk])).status_code == 404
+    assert client.get(reverse("task-team", args=[assignment.pk])).status_code == 200
 
     body = client.get(reverse("my-tasks")).content.decode()
     assert "选择小组" not in body, "方案失效后待办不再显示选择小组"
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_closed_team_page_for_owner(two_classes, frozen_now, client, django_user_model, expired):
+    user, student = _make_student(django_user_model, two_classes.class_a, "T991", "同学")
+    plan, notice = _team_notice(two_classes.class_a, two_classes.user_a, deadline=_NOW - timedelta(hours=1) if expired else None)
+    if not expired:
+        plan.active = False
+        plan.save()
+    assignment = notice.assignment_set.get(student=student)
+    url = reverse("task-team", args=[assignment.pk])
+    client.force_login(user)
+    response = client.get(url)
+    assert response.status_code == 200
+    assert "组队已截止，如需调整请联系老师" in response.content.decode()
+    assert response.context["workspace_section"] == "tasks"
+    client.force_login(two_classes.user_b)
+    assert client.get(url).status_code == 404
+
+
+def test_long_term_plan_has_no_join_link(two_classes, frozen_now, client, django_user_model):
+    from apps.workflows.class_dashboard import assignment_team_info
+    user, student = _make_student(django_user_model, two_classes.class_a, "T992", "同学")
+    plan, notice = _team_notice(two_classes.class_a, two_classes.user_a)
+    plan.scope = "class"
+    plan.save()
+    assignment = notice.assignment_set.get(student=student)
+    assert not assignment_team_info(assignment, now=_NOW)["can_join"]

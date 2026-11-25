@@ -97,15 +97,18 @@ _KIND_TEXT = {
 }
 
 
-def notify_students(*, notice, kind: str, text: str | None = None) -> DeliveryReport:
+def notify_students(*, notice, kind: str, text: str | None = None, batch: int = 0, assignment_ids=None) -> DeliveryReport:
     """给该通知所有未撤销任务的学生各发一条私聊。
 
-    kind 为 change 或 cancel 时只投递尚未完成（done_at 为空）的学生；
+    kind 为 change、cancel 或 remind 时只投递尚未完成（done_at 为空）的学生；
     没有网站账号（student.web_user 为空）的学生被跳过并计数；
-    幂等键为 (assignment, kind, notice_revision)，重复调用不会重复发送。
+    幂等键为 (assignment, kind, notice_revision, batch)，重复调用不会重复发送。
+    batch 为第 7 批新增的批次号：0 留给到点提醒，手动催办从 1 起。
     """
     assignments = notice.assignment_set.filter(revoked_at__isnull=True).select_related("student__web_user")
-    if kind in ("change", "cancel"):
+    if assignment_ids is not None:
+        assignments = assignments.filter(pk__in=assignment_ids)
+    if kind in ("change", "cancel", "remind"):
         assignments = assignments.filter(done_at__isnull=True)
     rendered = text if text is not None else _KIND_TEXT[kind](notice)
     notice_revision = notice.current_revision
@@ -120,6 +123,7 @@ def notify_students(*, notice, kind: str, text: str | None = None) -> DeliveryRe
             assignment=assignment,
             kind=kind,
             notice_revision=notice_revision,
+            batch=batch,
             defaults={
                 "recipient": web_user,
                 "classroom": notice.classroom,

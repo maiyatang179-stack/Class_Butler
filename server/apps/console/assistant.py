@@ -32,4 +32,5 @@ def update_followups():
             summary += "我会在提醒时间跟进未完成的同学。"
         else:
             summary += "当前没有设置提前提醒，请在通知详情调整。"
-        ChatMessage.objects.filter(pk=message.pk).update(assistant_reply=summary)
+        if message.assistant_reply != summary:
+            ChatMessage.objects.filter(pk=message.pk).update(assistant_reply=summary)

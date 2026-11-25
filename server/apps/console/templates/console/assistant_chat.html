@@ -44,7 +44,8 @@
 <div class="confirm-actions">
 <form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
 <input type="hidden" name="action" value="confirm"><input type="hidden" name="request_id" value="{{ request_id }}">
-<button class="btn" type="submit">{% if draft.slots.dup_warned %}仍要发布{% else %}确认发布{% endif %}</button></form>
+<button class="btn" type="submit">{% if draft.intent == "followup" %}确认{% elif draft.slots.dup_warned %}仍要发布{% else %}确认发布{% endif %}</button></form>
+{% if draft.intent == 'followup' %}<form method="post" class="inline">{% csrf_token %}<input type="hidden" name="action" value="discard"><input type="hidden" name="request_id" value="{{ request_id }}"><button class="btn btn-light" type="submit">放弃</button></form>{% endif %}
 {% for key, label in editable %}
 <form method="post" action="{% url 'assistant-chat' %}" class="inline">{% csrf_token %}
 <input type="hidden" name="action" value="edit"><input type="hidden" name="request_id" value="{{ request_id }}">

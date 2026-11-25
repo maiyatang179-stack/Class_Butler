@@ -15,7 +15,7 @@ class RosterImportForm(forms.Form):
 
 
 class NoticeActionForm(forms.Form):
-    action = forms.ChoiceField(choices=[("revise", "revise"), ("cancel", "cancel"), ("remind", "remind"), ("close", "close")])
+    action = forms.ChoiceField(choices=[("add_recipients", "add_recipients"), ("revise", "revise"), ("cancel", "cancel"), ("remind", "remind"), ("close", "close")])
     expected_revision = forms.IntegerField(min_value=1, required=False)
 
     title = forms.CharField(max_length=255, required=False)

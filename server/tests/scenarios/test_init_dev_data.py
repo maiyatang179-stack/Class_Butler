@@ -333,3 +333,95 @@ class TestAccountFileMerge:
         ]
         assert len(ghost_lines) == 1, "占位行原样保留、不重复追加"
         assert ghost_lines[0] == "占位  demo_ghost  （未记录，沿用创建时的密码）  学生"
+
+class TestUserFirstName:
+    def test_new_users_get_display_name_in_first_name(self, db, frozen_now, account_file):
+        from django.contrib.auth.models import User
+
+        _run({"account_file": account_file})
+        expected = {init_dev_data.ADMIN_USERNAME: init_dev_data.ADMIN_DISPLAY}
+        expected.update({username: display for display, username, _no in init_dev_data.STUDENTS})
+        expected.update({username: display for display, username, _r, _c in init_dev_data.STAFF})
+        for username, display in expected.items():
+            user = User.objects.get(username=username)
+            assert user.first_name == display, f"{username} 的 first_name 应为 {display}"
+        chen = User.objects.get(username="chen_xuewei")
+        assert chen.get_full_name() == "陈班长"
+        assert chen.last_name == ""
+
+    def test_existing_user_with_empty_first_name_gets_display_backfilled(
+        self, db, frozen_now, account_file
+    ):
+        from django.contrib.auth.models import User
+
+        original = "Backfill-Original-2026"
+        User.objects.create_user("zhang_yi", password=original)
+        account_file.write_bytes(
+            (
+                "本机班务网站演示账号\r\n"
+                "显示名  用户名  密码  角色\r\n"
+                "张一  zhang_yi  ReusedPw-Not-Checked  学生\r\n"
+            ).encode("utf-8-sig")
+        )
+        _run({"account_file": account_file})
+        user = User.objects.get(username="zhang_yi")
+        assert user.first_name == "张一"
+        assert user.check_password(original), "补名不得改动密码"
+
+    def test_existing_user_without_file_record_password_untouched(
+        self, db, frozen_now, account_file
+    ):
+        from django.contrib.auth.models import User
+
+        original = "NoRecord-Original-2026"
+        User.objects.create_user("wang_san", password=original)
+        _run({"account_file": account_file})
+        user = User.objects.get(username="wang_san")
+        assert user.first_name == "王三"
+        assert user.check_password(original), "占位路径不得改动密码"
+        rows = {row[1]: row for row in _parse_account_rows(account_file)[2]}
+        assert rows["wang_san"][2] == init_dev_data.UNKNOWN_PASSWORD
+
+    def test_existing_user_with_nonempty_first_name_not_overwritten(
+        self, db, frozen_now, account_file
+    ):
+        from django.contrib.auth.models import User
+
+        original = "NonEmpty-Original-2026"
+        User.objects.create_user("lin_laoshi", password=original, first_name="测试老师")
+        _run({"account_file": account_file})
+        user = User.objects.get(username="lin_laoshi")
+        assert user.first_name == "测试老师", "非空 first_name 不得被改写"
+        assert user.get_full_name() == "测试老师"
+        assert user.check_password(original), "非空保护路径不得改动密码"
+
+    def test_admin_first_name_same_rules_as_staff(self, db, frozen_now, account_file):
+        from django.contrib.auth.models import User
+
+        original = "Admin-Original-2026"
+        User.objects.create_superuser(
+            init_dev_data.ADMIN_USERNAME, password=original
+        )
+        _run({"account_file": account_file})
+        admin = User.objects.get(username=init_dev_data.ADMIN_USERNAME)
+        assert admin.first_name == init_dev_data.ADMIN_DISPLAY
+        assert admin.check_password(original), "admin 补名不得改动密码"
+
+        User.objects.filter(pk=admin.pk).update(first_name="-root-")
+        _run({"account_file": account_file})
+        admin.refresh_from_db()
+        assert admin.first_name == "-root-", "admin 非空 first_name 不得被改写"
+        assert admin.check_password(original)
+
+    def test_publish_by_text_shows_chinese_display_names(self, db, frozen_now, account_file):
+        from apps.chat.models import DirectMessage
+        from apps.notices.models import Notice
+        from apps.workflows.direct_messages import publish_by_text
+
+        _run({"account_file": account_file})
+        notice = Notice.objects.filter(noticerevision__title="交班级日志").get()
+        text = publish_by_text(notice)
+        assert text == "陈班长代林班主任发布"
+        assert "chen_xuewei" not in text and "lin_laoshi" not in text
+        dm = DirectMessage.objects.filter(notice=notice).first()
+        assert "陈班长代林班主任发布" in dm.text

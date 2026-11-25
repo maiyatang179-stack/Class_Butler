@@ -11,6 +11,7 @@
   已逾期且有人未完成、学委代老师发布、按小组发、临时组队（自选、截止在未来）
 
 幂等规则：已存在的数据按自然键跳过，不重复创建，也不修改已有用户的密码。
+账号显示名写入 first_name（已存在且为空则补写，非空不改写，密码三态语义不变）。
 演示账号写入 %LOCALAPPDATA%\\ClassButler\\网站演示账号.txt（可用环境变量
 CLASS_DEMO_ACCOUNT_FILE 覆盖路径）；账号文件为合并写入：原有账号行
 （含 campus_* 等无关账号）原样保留，仅把新账号追加在末尾。已有账号
@@ -43,6 +44,7 @@ from apps.roster.teams import create_temp_plan  # noqa: E402
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice  # noqa: E402
 
 ADMIN_USERNAME = "admin"
+ADMIN_DISPLAY = "管理员"
 UNKNOWN_PASSWORD = "（未记录，沿用创建时的密码）"
 
 ACCOUNT_TITLE = "本机班务网站演示账号"
@@ -128,13 +130,21 @@ def _generate_valid_password(username: str) -> str:
 
 
 def ensure_user(username: str, display: str, old_passwords: dict):
-    """三态处理：新建（随机密码）/ 已存在且文件有记录（沿用）/ 已存在无记录（占位）。"""
+    """三态处理：新建（随机密码+写显示名）/ 已存在且文件有记录（沿用）/
+    已存在无记录（占位）。已存在且 first_name 为空时补写显示名（非空不改写），
+    update_fields 白名单保证补名写库不可能触碰密码字段。"""
     user = User.objects.filter(username=username).first()
     if user is None:
         password = _generate_valid_password(username)
-        user = User.objects.create_user(username=username, password=password)
+        user = User.objects.create_user(
+            username=username, password=password, first_name=display
+        )
         print(f"[OK] 账号 {display}（{username}）已创建")
         return user, password
+    if not user.first_name.strip():
+        user.first_name = display
+        user.save(update_fields=["first_name"])
+        print(f"[OK] 账号 {username} 显示名已补写")
     password = old_passwords.get(username)
     if password is None:
         print(f"[SKIP] 账号 {username} 已存在（密码沿用创建时的设置）")
@@ -148,9 +158,15 @@ def ensure_superuser(old_passwords: dict) -> str:
     user = User.objects.filter(username=ADMIN_USERNAME).first()
     if user is None:
         password = _generate_valid_password(ADMIN_USERNAME)
-        User.objects.create_superuser(ADMIN_USERNAME, password=password)
+        User.objects.create_superuser(
+            ADMIN_USERNAME, password=password, first_name=ADMIN_DISPLAY
+        )
         print("[OK] 系统管理员 admin 已创建")
         return password
+    if not user.first_name.strip():
+        user.first_name = ADMIN_DISPLAY
+        user.save(update_fields=["first_name"])
+        print("[OK] 管理员显示名已补写")
     password = old_passwords.get(ADMIN_USERNAME)
     if password is None:
         print("[SKIP] 管理员已存在（密码沿用创建时的设置）")
@@ -402,7 +418,7 @@ def main(account_file=None) -> None:
     old_passwords = _load_account_rows(path)
 
     admin_password = ensure_superuser(old_passwords)
-    rows = [("管理员", ADMIN_USERNAME, admin_password, "管理员")]
+    rows = [(ADMIN_DISPLAY, ADMIN_USERNAME, admin_password, "管理员")]
 
     class_a = ensure_classroom("物流一班", "WL")
     class_b = ensure_classroom("计算机二班", "JS")

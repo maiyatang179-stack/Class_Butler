@@ -69,6 +69,7 @@ STUDENTS = [
     ("李二", "js_li_er", "S102"),
     ("周三", "js_zhou_san", "S103"),
     ("吴四", "js_wu_si", "S104"),
+    ("周同学", "zhou_tongxue", "X001"),
 ]
 
 PLAN_TITLE = "课堂小组"

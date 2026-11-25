@@ -219,12 +219,12 @@ class TestAccountFile:
         title, header, data = _parse_account_rows(account_file)
         assert title == "本机班务网站演示账号"
         assert header == ["显示名", "用户名", "密码", "角色"]
-        assert len(data) == 14
+        assert len(data) == 15
         roles = [row[3] for row in data]
         assert roles.count("管理员") == 1
         assert roles.count("老师") == 2
         assert roles.count("学委") == 2
-        assert roles.count("学生") == 9
+        assert roles.count("学生") == 10
         for _display, username, password, _role in data:
             user = User.objects.get(username=username)
             assert user.check_password(password)

@@ -1,0 +1,17 @@
+{% extends "console/chat_shell.html" %}{% block pane %}
+<section class="task-pane"><div class="thread-head"><h2>选择小组</h2></div><div class="task-scroll" id="task-scroll">
+<p class="muted">{{ assignment.classroom.name }} · {{ assignment.notice.short_code }}</p>
+<p>{{ plan.title }}{% if plan.team_size %} · 每组 {{ plan.team_size }} 人{% endif %}{% if plan.join_deadline %} · {{ plan.join_deadline|date:"m月d日 H:i" }} 前选好{% endif %}</p>
+{% if error %}<p class="error-box" role="alert">{{ error }}</p>{% endif %}
+<div class="grid">
+{% for t in teams %}
+<article class="card"><h3>{{ t.name }} · {{ t.count }}{% if plan.team_size %}/{{ plan.team_size }}{% endif %} 人</h3>
+{% for name in t.members %}<p>{{ name }}</p>{% empty %}<p>暂无成员</p>{% endfor %}
+{% if not t.full %}<form method="post">{% csrf_token %}
+<input type="hidden" name="team_name" value="{{ t.name }}">
+<button class="btn" type="submit">加入</button></form>{% else %}<span class="tag tag-warn">已满</span>{% endif %}</article>
+{% endfor %}
+</div>
+<p><a href="{% url 'my-tasks' %}">‹ 返回待办</a></p>
+</div></section>
+{% endblock %}

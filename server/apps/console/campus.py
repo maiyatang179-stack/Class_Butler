@@ -17,7 +17,14 @@ from apps.chat.models import ChatMessage, DirectMessage
 from apps.roster.models import Classroom, Membership
 from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.roster.selectors import active_class_plan, team_of
-from apps.workflows.class_dashboard import overdue_notices_for
+from apps.roster.teams import join_temp_team, random_fill
+from apps.workflows.class_dashboard import (
+    assignment_team_info,
+    overdue_notices_for,
+    team_deadline_notices_for,
+    team_fill_target_or_404,
+    temp_teams_overview,
+)
 from apps.workflows.direct_messages import publish_by_text
 from apps.workflows.notice_templates import time_label
 from apps.workflows.web_notices import (
@@ -67,21 +74,24 @@ def tasks(request):
         row_list = list(rows)
         for row in row_list:
             row.time_label = time_label(row.notice.template)
+            row.team_info = assignment_team_info(row)
         return render(request, "console/task_list.html",
                       {"rows": row_list, "completed": completed, "now": timezone.now(),
                        "data_version": _tasks_version(row_list)})
     manage_rows = overdue_notices_for(request.user)
+    team_rows = team_deadline_notices_for(request.user)
     on_behalf_rows = _on_behalf_rows(request.user)
     has_membership = Membership.objects.filter(
         student__web_user=request.user, active=True).exists()
     is_manager = bool(managed_class_ids(request.user))
     for row in rows:
         row.time_label = time_label(row.notice.template)
+        row.team_info = assignment_team_info(row)
     return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
         "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
         "task_view": True, "classes": conversations(request.user),
         "manage_rows": manage_rows, "has_membership": has_membership, "is_manager": is_manager,
-        "on_behalf_rows": on_behalf_rows,
+        "on_behalf_rows": on_behalf_rows, "team_rows": team_rows,
         "data_version": _tasks_version(rows)})
 
 
@@ -117,6 +127,40 @@ def receipt(request, pk):
         next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
     ):
         return redirect(next_url)
+    return redirect("my-tasks")
+
+
+@login_required
+def task_team(request, pk):
+    """6B REQ-F-02：学生在待办里选临时组队的小组；仅这条待办的本人可访问。"""
+    assignment = personal(request.user).filter(pk=pk).select_related(
+        "notice", "notice__team_plan", "classroom"
+    ).first()
+    if assignment is None:
+        raise Http404
+    info = assignment_team_info(assignment)
+    if info is None or not info["can_join"]:
+        raise Http404
+    plan = info["plan"]
+    error = ""
+    if request.method == "POST":
+        try:
+            join_temp_team(request.user, plan, request.POST.get("team_name", ""))
+        except ValueError as exc:
+            error = str(exc)
+        else:
+            return redirect("my-tasks")
+    return render(request, "console/task_team.html",
+                  {"assignment": assignment, "plan": plan,
+                   "teams": temp_teams_overview(plan), "error": error})
+
+
+@login_required
+@require_POST
+def team_fill(request, notice_id):
+    """6B REQ-F-04：老师/学委/管理员对组队已截止的通知随机补齐。"""
+    notice = team_fill_target_or_404(request.user, notice_id)
+    random_fill(notice.team_plan)
     return redirect("my-tasks")
 
 

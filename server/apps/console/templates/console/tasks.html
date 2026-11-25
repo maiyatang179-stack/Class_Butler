@@ -69,9 +69,15 @@ document.getElementById('push-toggle').onclick=function(){devicePush(this.datase
 {% endfor %}
 {% endif %}
 <h2>需要我处理</h2>
+{% for t in team_rows %}<article class="card notice"><span class="muted">{{ t.classroom.name }} · {{ t.notice.short_code }}</span>
+<h2>{{ t.notice.short_code }} 组队已截止，还有 {{ t.unassigned }} 人没分组</h2><p>{{ t.title }}</p>
+<div class="actions"><a href="{% url 'console-notice-detail' t.classroom_id t.notice.short_code %}">查看详情</a>
+<form method="post" action="{% url 'task-team-fill' t.notice.pk %}">{% csrf_token %}
+<button class="btn" type="submit">随机分配</button></form></div></article>
+{% endfor %}
 {% for m in manage_rows %}<article class="card notice"><span class="muted">{{ m.classroom.name }} · {{ m.notice.short_code }}</span>
 <h2>{{ m.title }}</h2><p>已过截止时间，还有 {{ m.pending }} 人未完成</p>
 <div class="actions"><a href="{% url 'console-notice-detail' m.classroom_id m.notice.short_code %}">查看详情</a></div></article>
-{% empty %}<div class="card">暂时没有需要处理的事</div>{% endfor %}
+{% empty %}{% if not team_rows %}<div class="card">暂时没有需要处理的事</div>{% endif %}{% endfor %}
 {% endif %}
 </div></section>{% endblock %}

@@ -90,13 +90,20 @@ class TeamPlan(models.Model):
     SCOPE_CHOICES = [(SCOPE_CLASS, "班级长期小组"), (SCOPE_NOTICE, "临时组队")]
     MODE_SELF = "self"
     MODE_FIXED = "fixed"
-    MODE_CHOICES = [(MODE_SELF, "学生自选"), (MODE_FIXED, "老师指定")]
+    MODE_RANDOM = "random"
+    MODE_CHOICES = [
+        (MODE_SELF, "学生自选"),
+        (MODE_FIXED, "老师指定"),
+        (MODE_RANDOM, "系统随机"),
+    ]
 
     classroom = models.ForeignKey(Classroom, on_delete=models.PROTECT)
     scope = models.CharField(max_length=8, choices=SCOPE_CHOICES, default=SCOPE_CLASS)
     title = models.CharField(max_length=100)
     mode = models.CharField(max_length=12, choices=MODE_CHOICES)
     active = models.BooleanField(default=True)
+    team_size = models.IntegerField(null=True, blank=True, verbose_name="每组人数")
+    join_deadline = models.DateTimeField(null=True, blank=True, verbose_name="组队截止时间")
     created_at = models.DateTimeField(auto_now_add=True)
     closed_at = models.DateTimeField(null=True, blank=True)
 

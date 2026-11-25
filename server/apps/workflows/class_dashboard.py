@@ -7,7 +7,9 @@ from django.utils import timezone
 from apps.notices.models import Notice, NoticeRevision
 from apps.notices.services import assignment_status, progress_counts
 from apps.roster import selectors as roster_selectors
+from apps.roster.models import Membership, Team, TeamMember
 from apps.roster.permissions import managed_class_ids
+from apps.roster.selectors import team_of
 
 get_authorized_class = roster_selectors.get_authorized_class
 list_authorized_classes = roster_selectors.list_authorized_classes
@@ -31,6 +33,92 @@ def overdue_notices_for(user):
                .select_related("classroom").order_by("due")[:50])
     return [{"classroom": n.classroom, "classroom_id": n.classroom_id,
              "notice": n, "title": n.title_text, "pending": n.pending} for n in notices]
+
+
+def assignment_team_info(assignment, now=None) -> dict | None:
+    """学生待办卡片的组队信息（6B REQ-F-01）：我的小组、组人数、能否选组。
+
+    通知没有关联组队方案、或方案已失效时返回 None。
+    """
+    plan = assignment.notice.team_plan
+    if plan is None or not plan.active:
+        return None
+    now = now or timezone.now()
+    membership = Membership.objects.filter(
+        classroom_id=assignment.classroom_id, student_id=assignment.student_id
+    ).first()
+    if membership is None:
+        return None
+    team = team_of(membership, plan)
+    info = {"plan": plan, "team": team, "team_count": 0, "can_join": False}
+    if team is not None:
+        info["team_count"] = TeamMember.objects.filter(team=team).count()
+    else:
+        info["can_join"] = (
+            plan.mode == "self"
+            and (plan.join_deadline is None or now < plan.join_deadline)
+        )
+    return info
+
+
+def temp_teams_overview(plan) -> list:
+    """选组页数据（6B REQ-F-02）：每组的人数、成员名字、是否满员。"""
+    teams = []
+    for team in Team.objects.filter(plan=plan).order_by("sort", "pk"):
+        members = list(
+            TeamMember.objects.filter(team=team).select_related("membership__student")
+        )
+        count = len(members)
+        teams.append({
+            "name": team.name,
+            "members": [row.membership.student.name for row in members],
+            "count": count,
+            "full": plan.team_size is not None and count >= plan.team_size,
+        })
+    return teams
+
+
+def team_deadline_notices_for(user):
+    """老师/学委待办（6B REQ-F-03）：组队已截止且还有人没分组的通知。"""
+    ids = managed_class_ids(user)
+    if not ids:
+        return []
+    now = timezone.now()
+    rows = []
+    notices = Notice.objects.filter(
+        classroom_id__in=ids, status=Notice.STATUS_ACTIVE,
+        team_plan__scope="notice", team_plan__active=True,
+        team_plan__mode="self", team_plan__join_deadline__lt=now,
+    ).select_related("classroom", "team_plan")
+    for notice in notices:
+        plan = notice.team_plan
+        unassigned = Membership.objects.filter(
+            classroom=notice.classroom, active=True
+        ).exclude(
+            pk__in=TeamMember.objects.filter(plan=plan).values("membership")
+        ).count()
+        if not unassigned:
+            continue
+        revision = notice.noticerevision_set.filter(revision=notice.current_revision).first()
+        rows.append({"notice": notice, "classroom": notice.classroom,
+                     "classroom_id": notice.classroom_id,
+                     "title": revision.title if revision else notice.short_code,
+                     "unassigned": unassigned})
+    return rows
+
+
+def team_fill_target_or_404(user, notice_id):
+    """随机分配的目标通知（6B REQ-F-04）：仅本班老师/管理员/学委，且方案仍有效。"""
+    notice = Notice.objects.filter(
+        pk=notice_id, classroom_id__in=managed_class_ids(user),
+        status=Notice.STATUS_ACTIVE,
+    ).select_related("team_plan").first()
+    if notice is None:
+        raise Http404
+    plan = notice.team_plan
+    if plan is None or not plan.active or plan.scope != "notice":
+        raise Http404
+    return notice
 
 
 def class_notices(classroom):

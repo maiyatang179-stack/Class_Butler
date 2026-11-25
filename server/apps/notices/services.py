@@ -39,11 +39,21 @@ def assignment_status(assignment) -> str:
         return "已确认待完成"
     return "未确认"
 
+def _deactivate_temp_plan(notice) -> None:
+    """6B REQ-F-05：通知取消/归档时，它的临时组队方案随之失效。"""
+    plan = notice.team_plan
+    if plan is not None and plan.scope == "notice" and plan.active:
+        plan.active = False
+        plan.closed_at = timezone.now()
+        plan.save(update_fields=["active", "closed_at"])
+
+
 def cancel_notice(notice, actor: str) -> None:
     """取消通知，已取消的通知不再提醒。"""
     with transaction.atomic():
         notice.status = "cancelled"
         notice.save(update_fields=["status", "updated_at"])
+        _deactivate_temp_plan(notice)
         AuditEvent.objects.create(
             actor=actor, classroom=notice.classroom,
             action="notice.cancel", object_ref=notice.short_code, summary="取消通知",
@@ -56,6 +66,7 @@ def close_notice(notice, actor: str) -> None:
     with transaction.atomic():
         notice.status = "closed"
         notice.save(update_fields=["status", "updated_at"])
+        _deactivate_temp_plan(notice)
         AuditEvent.objects.create(
             actor=actor, classroom=notice.classroom,
             action="notice.close", object_ref=notice.short_code, summary="归档通知",

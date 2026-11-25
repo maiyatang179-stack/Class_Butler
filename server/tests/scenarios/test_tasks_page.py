@@ -207,3 +207,99 @@ def _publish_b(two_classes, user):
                                         due_at=datetime(2026, 11, 30, 18, tzinfo=ZoneInfo("Asia/Shanghai")),
                                         remind_before_minutes=60, evidence="B班作业"))
     return n.short_code
+
+def _make_ten_tasks(two_classes, django_user_model):
+    """1 名学生 × 10 条待办：混入长期小组通知与临时组队通知。"""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.roster.models import Team, TeamMember, TeamPlan
+    from apps.roster.teams import create_temp_plan
+    from apps.workflows.publish_notice import PublishItem, publish_notice
+
+    user = django_user_model.objects.create_user("query-student", password="pw")
+    student = Student.objects.create(student_no="Q0001", name="查询学生", web_user=user)
+    Membership.objects.create(classroom=two_classes.class_a, student=student)
+    Membership.objects.create(classroom=two_classes.class_b, student=student)
+
+    plan = TeamPlan.objects.create(
+        classroom=two_classes.class_a, title="查询测试长期小组", mode=TeamPlan.MODE_FIXED
+    )
+    team = Team.objects.create(plan=plan, name="第一组", sort=0)
+    membership = Membership.objects.get(classroom=two_classes.class_a, student=student)
+    TeamMember.objects.create(plan=plan, membership=membership, team=team)
+    now = timezone.now()
+    titles = [
+        ("普通通知一", "class", ""),
+        ("普通通知二", "class", ""),
+        ("普通通知三", "class", ""),
+        ("普通通知四", "class", ""),
+        ("普通通知五", "class", ""),
+        ("普通通知六", "class", ""),
+        ("普通通知七", "class", ""),
+        ("普通通知八", "class", ""),
+        ("小组通知", "group", "第一组"),
+    ]
+    for title, audience_type, label in titles:
+        publish_notice(
+            classroom=two_classes.class_a,
+            author=two_classes.user_a,
+            item=PublishItem(
+                title=title,
+                audience_type=audience_type,
+                audience_label=label,
+                due_at=now + timedelta(days=3),
+                remind_before_minutes=60,
+                evidence=title,
+            ),
+        )
+    temp_plan = create_temp_plan(
+        two_classes.class_b, "查询测试组队", team_size=2,
+        mode=TeamPlan.MODE_SELF, join_deadline=now + timedelta(days=2),
+    )
+    publish_notice(
+        classroom=two_classes.class_b,
+        author=two_classes.user_b,
+        item=PublishItem(
+            title="临时组队通知",
+            audience_type="class",
+            audience_label="",
+            due_at=now + timedelta(days=3),
+            remind_before_minutes=60,
+            evidence="临时组队通知",
+        ),
+        notice_team_plan=temp_plan,
+    )
+    return user
+
+
+def test_tasks_fragment_query_count_under_limit(two_classes, client, django_user_model):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    user = _make_ten_tasks(two_classes, django_user_model)
+    client.force_login(user)
+    with CaptureQueriesContext(connection) as ctx:
+        resp = client.get("/tasks/?fragment=1")
+    assert resp.status_code == 200
+    assert len(ctx.captured_queries) <= 10, (
+        f"10 条待办时 fragment 渲染查询次数应不超过 10，实际 {len(ctx.captured_queries)}"
+    )
+    body = resp.content.decode()
+    assert "我的小组" in body, "批量取组队信息后渲染内容不回归"
+    assert "选择小组" in body, "未分组的临时组队行应显示选组入口"
+
+
+def test_tasks_full_page_query_count_under_limit(two_classes, client, django_user_model):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    user = _make_ten_tasks(two_classes, django_user_model)
+    client.force_login(user)
+    with CaptureQueriesContext(connection) as ctx:
+        resp = client.get("/tasks/")
+    assert resp.status_code == 200
+    assert len(ctx.captured_queries) <= 20, (
+        f"10 条待办时整页渲染查询次数应不超过 20，实际 {len(ctx.captured_queries)}"
+    )

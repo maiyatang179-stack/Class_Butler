@@ -20,6 +20,7 @@ from apps.roster.selectors import active_class_plan, team_of
 from apps.roster.teams import join_temp_team, random_fill
 from apps.workflows.class_dashboard import (
     assignment_team_info,
+    assignment_team_infos,
     overdue_notices_for,
     team_deadline_notices_for,
     team_fill_target_or_404,
@@ -64,7 +65,9 @@ def _tasks_version(rows) -> str:
 
 @login_required
 def tasks(request):
-    rows = with_revision(personal(request.user)).select_related("classroom", "notice", "notice__chatmessage")
+    rows = with_revision(personal(request.user)).select_related(
+        "classroom", "notice", "notice__chatmessage", "notice__team_plan"
+    )
     completed = request.GET.get("view") == "done"
     if completed:
         rows = rows.filter(done_at__isnull=False).order_by("-done_at")
@@ -72,11 +75,12 @@ def tasks(request):
         rows = rows.filter(done_at__isnull=True, notice__status="active").order_by("due", "pk")
     if request.GET.get("fragment") == "1":
         row_list = list(rows)
+        team_infos = assignment_team_infos(row_list)
         for row in row_list:
             row.time_label = time_label(row.notice.template)
             row.done_label = done_label(row.notice.template)
             row.done_state = done_state(row.notice.template)
-            row.team_info = assignment_team_info(row)
+            row.team_info = team_infos.get(row.pk)
         return render(request, "console/task_list.html",
                       {"rows": row_list, "completed": completed, "now": timezone.now(),
                        "data_version": _tasks_version(row_list)})
@@ -86,12 +90,14 @@ def tasks(request):
     has_membership = Membership.objects.filter(
         student__web_user=request.user, active=True).exists()
     is_manager = bool(managed_class_ids(request.user))
-    for row in rows:
+    row_list = list(rows)
+    team_infos = assignment_team_infos(row_list)
+    for row in row_list:
         row.time_label = time_label(row.notice.template)
         row.done_label = done_label(row.notice.template)
         row.done_state = done_state(row.notice.template)
-        row.team_info = assignment_team_info(row)
-    return render(request, "console/tasks.html", {"rows": rows, "completed": completed, "now": timezone.now(),
+        row.team_info = team_infos.get(row.pk)
+    return render(request, "console/tasks.html", {"rows": row_list, "completed": completed, "now": timezone.now(),
         "push_key": settings.WEB_PUSH_PUBLIC_KEY if has_membership else "",
         "task_view": True, "classes": conversations(request.user),
         "manage_rows": manage_rows, "has_membership": has_membership, "is_manager": is_manager,
@@ -176,6 +182,8 @@ def assistant_inbox(request):
     """班务助手私聊页：只显示当前用户的私聊，打开即全部标为已读。
 
     卡片第一行已显示班级与编号，正文去掉开头的“【班级｜编号】”前缀。
+    每页 30 条，最新的在最下面；分页做法与群聊一致（倒序取页再反转），
+    但把已读标记保持为全量更新，不随页码缩小范围。
     """
     if not Membership.objects.filter(student__web_user=request.user, active=True).exists():
         raise Http404
@@ -184,15 +192,17 @@ def assistant_inbox(request):
     messages = (
         DirectMessage.objects.filter(recipient=request.user)
         .select_related("classroom", "notice", "assignment", "assignment__notice")
-        .order_by("created_at")
+        .order_by("-created_at")
     )
-    for message in messages:
+    page = Paginator(messages, 30).get_page(request.GET.get("page", 1))
+    feed = list(reversed(page.object_list))
+    for message in feed:
         if message.notice_id:
             message.done_state = done_state(message.notice.template)
             if message.assignment_id:
                 message.assignment.done_label = done_label(message.notice.template)
         message.plain_text = _DM_PREFIX_RE.sub("", message.text, count=1)
-    return render(request, "console/assistant_inbox.html", {"messages": messages})
+    return render(request, "console/assistant_inbox.html", {"feed": feed, "page": page})
 
 
 def conversations(user):

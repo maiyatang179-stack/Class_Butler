@@ -7,6 +7,8 @@
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
+from django.db.models import Max
+
 from apps.chat.models import DirectMessage
 from apps.notices.models import NoticeRevision
 from apps.workflows.notice_templates import time_label
@@ -72,18 +74,20 @@ def render_notice_text(notice) -> str:
 
 
 def render_change_text(notice) -> str | None:
-    """生成 change 文案；标题与截止时间均未变化时返回 None，调用方应跳过投递。"""
+    """生成 change 文案；标题与截止时间均未变化时返回 None，调用方应跳过投递。
+
+    时间有变化时以事项标题开头、时间的叫法用 time_label，例如
+    “【物流一班｜WL-001】提交实训报告：截止时间改为 11月28日 18:00。”；
+    仅标题变化时保留“事项改为「新标题」”句式。
+    """
     new = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision)
     old = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision - 1)
-    parts = []
-    if new.title != old.title:
-        parts.append(f"事项改为「{new.title}」")
-    if new.due_at != old.due_at:
-        local = _format_local(new.due_at, notice.classroom.timezone)
-        parts.append(f"截止时间改为 {local}")
-    if not parts:
+    if new.title == old.title and new.due_at == old.due_at:
         return None
-    return f"{_prefix(notice)}通知已修改：" + "；".join(parts) + "。"
+    if new.title != old.title and new.due_at == old.due_at:
+        return f"{_prefix(notice)}事项改为「{new.title}」。"
+    local = _format_local(new.due_at, notice.classroom.timezone)
+    return f"{_prefix(notice)}{new.title}：{time_label(notice.template)}时间改为 {local}。"
 
 
 def render_cancel_text(notice) -> str:
@@ -134,3 +138,46 @@ def notify_students(*, notice, kind: str, text: str | None = None, batch: int = 
         if created:
             sent += 1
     return DeliveryReport(sent=sent, skipped=skipped)
+
+def send_rejoin_message(*, notice, assignment) -> bool:
+    """移出名单后恢复的同学收到的私聊（第 8 批 REQ-D-02）。
+
+    恢复的 Assignment 复用原行，发布时 kind="new" 的私聊已发过、
+    受唯一约束限制补发不出去；改发 kind="change" 的“你已重新加入”，
+    batch 取该 (assignment, change, notice_revision) 维度下一个
+    没用过的编号。学生没有网站账号时返回 False。
+    """
+    web_user = assignment.student.web_user
+    if web_user is None:
+        return False
+    revision = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision)
+    max_batch = (
+        DirectMessage.objects.filter(
+            assignment=assignment, kind="change", notice_revision=notice.current_revision
+        ).aggregate(value=Max("batch"))["value"]
+    )
+    batch = 0 if max_batch is None else max_batch + 1
+    local = (
+        _format_local(revision.due_at, notice.classroom.timezone)
+        if revision.due_at is not None else None
+    )
+    if local is not None:
+        text = (
+            f"{_prefix(notice)}你已重新加入「{revision.title}」，"
+            f"{time_label(notice.template)} {local}。"
+        )
+    else:
+        text = f"{_prefix(notice)}你已重新加入「{revision.title}」。"
+    _, created = DirectMessage.objects.get_or_create(
+        assignment=assignment,
+        kind="change",
+        notice_revision=notice.current_revision,
+        batch=batch,
+        defaults={
+            "recipient": web_user,
+            "classroom": notice.classroom,
+            "notice": notice,
+            "text": text,
+        },
+    )
+    return created

@@ -61,6 +61,70 @@ def assignment_team_info(assignment, now=None) -> dict | None:
     return info
 
 
+def assignment_team_infos(assignments, now=None) -> dict:
+    """assignment_team_info 的批量版：固定几次查询填充整页待办卡片。
+
+    返回 {assignment.pk: info | None}，info 四键结构与单条版完全一致；
+    无方案、方案失效或查不到名册的行值为 None。
+    """
+    infos = {}
+    active_plans = {}
+    memberships = {}
+    for assignment in assignments:
+        plan = assignment.notice.team_plan
+        if plan is None or not plan.active:
+            infos[assignment.pk] = None
+            continue
+        active_plans[assignment.pk] = plan
+        memberships.setdefault(
+            (assignment.classroom_id, assignment.student_id), None
+        )
+    if not memberships:
+        return infos
+    now = now or timezone.now()
+    member_rows = Membership.objects.filter(
+        classroom_id__in={key[0] for key in memberships},
+        student_id__in={key[1] for key in memberships},
+    )
+    member_map = {(m.classroom_id, m.student_id): m for m in member_rows}
+    member_ids = [m.pk for m in member_map.values()]
+    team_rows = (
+        TeamMember.objects.filter(
+            plan__in={p.pk for p in active_plans.values()},
+            membership_id__in=member_ids,
+        ).select_related("team") if member_ids else []
+    )
+    member_team = {(row.plan_id, row.membership_id): row.team for row in team_rows}
+    team_ids = {team.pk for team in member_team.values()}
+    counts = (
+        {
+            row["team"]: row["c"]
+            for row in TeamMember.objects.filter(team__in=team_ids)
+            .values("team").annotate(c=Count("pk"))
+        }
+        if team_ids else {}
+    )
+    for assignment in assignments:
+        plan = active_plans.get(assignment.pk)
+        if plan is None:
+            continue
+        membership = member_map.get((assignment.classroom_id, assignment.student_id))
+        if membership is None:
+            infos[assignment.pk] = None
+            continue
+        team = member_team.get((plan.pk, membership.pk))
+        info = {"plan": plan, "team": team, "team_count": 0, "can_join": False}
+        if team is not None:
+            info["team_count"] = counts.get(team.pk, 0)
+        else:
+            info["can_join"] = (
+                plan.scope == "notice" and plan.mode == "self"
+                and (plan.join_deadline is None or now < plan.join_deadline)
+            )
+        infos[assignment.pk] = info
+    return infos
+
+
 def temp_teams_overview(plan) -> list:
     """选组页数据（6B REQ-F-02）：每组的人数、成员名字、是否满员。"""
     teams = []

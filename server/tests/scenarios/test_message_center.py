@@ -215,3 +215,123 @@ def test_assistant_inbox_404_for_user_without_membership(two_classes, client):
     client.force_login(two_classes.user_a)
     resp = client.get(reverse("assistant-inbox"))
     assert resp.status_code == 404
+
+def _make_messages(student_user, two_classes, count, frozen_now):
+    """造 count 条私聊：用 frozen_now.advance 拉开 created_at，保证排序确定。"""
+    for i in range(count):
+        frozen_now.advance(minutes=1)
+        DirectMessage.objects.create(
+            recipient=student_user,
+            classroom=two_classes.class_a,
+            kind="new",
+            notice_revision=1,
+            batch=0,
+            text=f"分页测试消息{i:03d}",
+        )
+
+
+def _card_count(body: str) -> int:
+    return body.count('class="dm-card"')
+
+
+def test_assistant_inbox_first_page_shows_30_with_earlier_link(
+    two_classes, student_user, client, frozen_now
+):
+    _make_messages(student_user, two_classes, 35, frozen_now)
+    client.force_login(student_user)
+    body = client.get(reverse("assistant-inbox")).content.decode()
+    assert _card_count(body) == 30, f"首页应恰好 30 条，实际 {_card_count(body)}"
+    assert "查看更早消息" in body
+    assert 'href="?page=2"' in body
+
+
+def test_assistant_inbox_page2_shows_remaining_5(
+    two_classes, student_user, client, frozen_now
+):
+    _make_messages(student_user, two_classes, 35, frozen_now)
+    client.force_login(student_user)
+    body = client.get(reverse("assistant-inbox") + "?page=2").content.decode()
+    assert _card_count(body) == 5
+    assert "查看更新消息" in body
+    assert 'href="?page=1"' in body
+
+
+def test_assistant_inbox_latest_message_at_bottom(
+    two_classes, student_user, client, frozen_now
+):
+    _make_messages(student_user, two_classes, 35, frozen_now)
+    client.force_login(student_user)
+    body = client.get(reverse("assistant-inbox")).content.decode()
+    feed = body.partition('<div id="feed">')[2]
+    assert "分页测试消息034" in feed
+    assert feed.rpartition("分页测试消息034")[2].count('class="dm-card"') == 0, (
+        "最新的消息应显示在页面最下面"
+    )
+
+
+def test_assistant_inbox_marks_all_read_across_pages(
+    two_classes, student_user, client, frozen_now
+):
+    _make_messages(student_user, two_classes, 35, frozen_now)
+    client.force_login(student_user)
+    resp = client.get(reverse("assistant-inbox"))
+    assert resp.status_code == 200
+    total = DirectMessage.objects.filter(recipient=student_user).count()
+    read = DirectMessage.objects.filter(recipient=student_user, read_at__isnull=False).count()
+    assert total == 35 and read == 35, "打开首页应把所有未读标已读（含第 2 页）"
+
+
+def test_assistant_inbox_no_pagination_link_when_short(
+    two_classes, student_user, client, frozen_now
+):
+    _make_messages(student_user, two_classes, 5, frozen_now)
+    client.force_login(student_user)
+    body = client.get(reverse("assistant-inbox")).content.decode()
+    assert "查看更早消息" not in body
+    assert "查看更新消息" not in body
+
+
+def _playwright_available() -> bool:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return False
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            browser.close()
+    except Exception:
+        return False
+    return True
+
+
+_browser = pytest.mark.skipif(not _playwright_available(), reason="当前环境无法启动浏览器")
+
+
+@_browser
+def test_assistant_inbox_pagination_mobile(live_server, two_classes, student_user, frozen_now):
+    from playwright.sync_api import sync_playwright
+
+    _make_messages(student_user, two_classes, 35, frozen_now)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        page = ctx.new_page()
+        page.goto(live_server.url + "/", wait_until="domcontentloaded")
+        page.wait_for_selector('input[name="username"]', timeout=15000)
+        page.fill('input[name="username"]', "stu_inbox")
+        page.fill('input[name="password"]', "pw")
+        page.click("form button")
+        page.wait_for_load_state("domcontentloaded")
+        page.goto(live_server.url + "/messages/assistant/", wait_until="domcontentloaded")
+        page.wait_for_timeout(500)
+
+        link = page.query_selector("a.page-link")
+        assert link is not None and link.is_visible(), "顶部应有“查看更早消息”链接"
+        assert "查看更早消息" in link.inner_text()
+        overflow = page.evaluate(
+            "() => document.documentElement.scrollWidth - window.innerWidth"
+        )
+        assert overflow == 0, f"私聊页不应有横向滚动，超出 {overflow}px"
+        ctx.close()
+        browser.close()

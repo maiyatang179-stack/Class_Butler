@@ -151,6 +151,8 @@ def test_guess_template_keywords():
     cases = {
         "明天交作业": "homework",
         "提交实训报告": "homework",
+        "交实验报告": "homework",
+        "交报告": "homework",
         "周五晚开会": "gathering",
         "去操场集合": "gathering",
         "班费缴纳": "materials",

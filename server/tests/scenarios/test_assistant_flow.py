@@ -44,6 +44,26 @@ def student_user(two_classes, django_user_model):
     return user
 
 
+def _bind_accounts(classroom, exclude_nos: set = ()) -> list:
+    """给班级名册学生批量绑定网站账号（跳过 exclude_nos 学号），返回用户列表。"""
+    from django.contrib.auth.models import User
+
+    users = []
+    rows = Membership.objects.filter(
+        classroom=classroom, active=True
+    ).select_related("student")
+    for row in rows:
+        if row.student.student_no in exclude_nos:
+            continue
+        user = User.objects.create_user(
+            f"acct_{row.student.student_no.lower()}", password="pw"
+        )
+        row.student.web_user = user
+        row.student.save(update_fields=["web_user"])
+        users.append(user)
+    return users
+
+
 def _start(two_classes, now):
     return start_or_resume(two_classes.user_a)
 
@@ -196,7 +216,58 @@ def test_full_gathering_flow_publishes_with_details(two_classes, frozen_now, stu
 
     dm = DirectMessage.objects.get(recipient=student_user, notice=notice, kind="new")
     assert "地点：教1-222" in dm.text
-    assert result.sent == 1
+    assert result.sent == 8
+
+
+def _publish_homework_notice(two_classes, frozen_now):
+    draft = _start(two_classes, frozen_now)
+    draft = choose_template(draft, "homework", frozen_now)
+    draft = handle_text(draft, "提交实训报告", frozen_now)
+    draft = handle_text(draft, "11月26日 18:00", frozen_now)
+    result = confirm(draft, two_classes.user_a)
+    return draft, result
+
+
+def _published_text(draft):
+    return draft.turns.filter(kind=AssistantTurn.KIND_PUBLISHED).last().text
+
+
+def test_publish_result_text_counts_assignments_all_with_accounts(
+    two_classes, frozen_now
+):
+    _bind_accounts(two_classes.class_a)
+    draft, result = _publish_homework_notice(two_classes, frozen_now)
+    assert result.sent == 7
+    assert _published_text(draft) == "已发布给 7 位同学，并在物流一班群里发了通知。"
+    assert "还没有网站账号" not in _published_text(draft)
+
+
+def test_publish_result_text_lists_students_without_accounts(
+    two_classes, frozen_now
+):
+    _bind_accounts(two_classes.class_a, exclude_nos={"007"})
+    draft, result = _publish_homework_notice(two_classes, frozen_now)
+    assert result.sent == 7
+    assert _published_text(draft) == (
+        "已发布给 7 位同学，并在物流一班群里发了通知。"
+        "其中 1 位（陈小零）还没有网站账号，暂时收不到私聊。"
+    )
+    dm_count = DirectMessage.objects.filter(
+        notice=result.notice, kind="new"
+    ).count()
+    assert dm_count == 6, "私聊条数（6）与待办人数（7）口径分离"
+
+
+def test_publish_result_text_caps_name_list_at_three(two_classes, frozen_now):
+    _bind_accounts(
+        two_classes.class_a, exclude_nos={"007", "S001", "S002", "S003", "S004"}
+    )
+    draft, result = _publish_homework_notice(two_classes, frozen_now)
+    assert result.sent == 7
+    assert _published_text(draft) == (
+        "已发布给 7 位同学，并在物流一班群里发了通知。"
+        "其中 5 位（陈小零等 5 位）还没有网站账号，暂时收不到私聊。"
+    )
 
 
 def test_discard_marks_draft_discarded(two_classes, frozen_now):

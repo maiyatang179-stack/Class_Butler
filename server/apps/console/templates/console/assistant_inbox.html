@@ -2,7 +2,8 @@
 <section class="conversation assistant-pane">
 <div class="thread-head"><a class="back" href="{% url 'chat-list' %}" aria-label="返回消息列表">‹</a><h2>班务助手</h2></div>
 <div id="history" tabindex="0" aria-label="班务助手私聊"><div id="feed">
-{% for m in messages %}
+{% if page.has_next %}<a class="page-link" href="?page={{ page.next_page_number }}">查看更早消息</a>{% endif %}
+{% for m in feed %}
 <article class="dm-card">
 <small class="dm-head">{{ m.classroom.name }} · {{ m.notice.short_code|default:"—" }}</small>
 <p class="dm-text">{{ m.plain_text }}</p>
@@ -17,5 +18,6 @@
 {% endif %}{% endif %}
 </div></article>
 {% empty %}<p class="empty">暂无消息</p>{% endfor %}
+{% if page.has_previous %}<a class="page-link" href="?page={{ page.previous_page_number }}">查看更新消息</a>{% endif %}
 </div></div></section>
 {% endblock %}

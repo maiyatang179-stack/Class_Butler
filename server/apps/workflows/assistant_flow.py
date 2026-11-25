@@ -393,11 +393,17 @@ def can_change_team_setup(draft: AssistantDraft) -> bool:
 
 
 def _team_setup_choices(draft: AssistantDraft) -> list:
-    """组队选项：不组队（默认）+ 临时组队；本班有 active 长期方案才有“用长期小组”。"""
+    """组队选项：不组队（默认）+ 临时组队；本班有 active 长期方案才有“用长期小组”。
+
+    F-3：发送对象是某个小组时不出现“临时组队”——临时方案按全班人数
+    建组，会把没收到通知的同学也分进去。
+    """
     choices = ["不组队"]
     if active_class_plan(draft.classroom) is not None:
         choices.append("用长期小组")
-    choices.append("临时组队")
+    audience = draft.slots.get("audience")
+    if not audience or audience == "class":
+        choices.append("临时组队")
     return choices
 
 
@@ -411,7 +417,11 @@ def _parse_team_size(text: str) -> int | None:
 
 
 def _team_setup_line(slots: dict, classroom) -> str:
-    """确认卡片的组队行（6B REQ-E-04）；不组队返回空串。"""
+    """确认卡片的组队行（6B REQ-E-04）；不组队返回空串。
+
+    F-3：发送对象是某个小组时不显示临时组队行——confirm 会拦下并退回
+    重新设置组队，卡片不再预告这个无效组合。
+    """
     setup = slots.get("team_setup") or "none"
     if setup == "none":
         return ""
@@ -420,6 +430,9 @@ def _team_setup_line(slots: dict, classroom) -> str:
         if plan is None:
             return ""
         return f"组队：用长期小组「{plan.title}」"
+    audience = slots.get("audience")
+    if audience and audience != "class":
+        return ""
     mode_text = "学生自选" if slots.get("team_mode") == "self" else "系统随机"
     line = f"组队：临时组队，{mode_text}，每组 {slots.get('team_size')} 人"
     raw_deadline = slots.get("team_deadline")
@@ -1092,6 +1105,8 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
     now = now or timezone.now()
     stale_audience = False
     stale_team = False
+    invalid_team_audience = False
+    stale_team_deadline = False
     with transaction.atomic():
         locked = AssistantDraft.objects.select_for_update().get(pk=draft.pk)
         if locked.status == AssistantDraft.STATUS_PUBLISHED:
@@ -1173,11 +1188,30 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
             if on_behalf is None:
                 raise FlowError("INVALID_ON_BEHALF", "代发的老师不属于本班，请重新选择")
 
-        # 6B REQ-E-05：confirm 的同一事务里创建临时方案并写到 Notice.team_plan；
-        # 系统随机模式当场补齐。用长期小组时指向当前 active 长期方案，
-        # 方案在卡片生成后被结束则退回追问组队设置（FlowError 在事务提交后抛出）。
+        # 6B 组队校验（先检查、后建方案）：
+        # F-3：发送对象是某个小组时不允许临时组队——临时方案按全班人数
+        # 建组，会把没收到通知的同学也分进去。
+        # F-4：临时方案的创建挪到所有检查都通过之后（紧挨 publish_notice），
+        # 避免对象失效时不发布却留下已建好的方案。
+        # F-5：组队截止时间必须早于通知的截止 / 开始时间，否则退回重新追问。
         notice_team_plan = None
         setup = slots.get("team_setup") or "none"
+        if setup == "temp" and audience_type == "group":
+            slots.pop("team_setup", None)
+            for key in ("team_mode", "team_size", "team_deadline"):
+                slots.pop(key, None)
+            locked.slots = slots
+            locked.save(update_fields=["slots", "updated_at"])
+            _asking_turn(locked, _TEAM_SETUP_FIELD)
+            invalid_team_audience = True
+        elif setup == "temp" and slots.get("team_deadline"):
+            team_deadline = datetime.fromisoformat(slots["team_deadline"])
+            if due is not None and team_deadline >= due:
+                slots.pop("team_deadline", None)
+                locked.slots = slots
+                locked.save(update_fields=["slots", "updated_at"])
+                _asking_turn(locked, _TEAM_DEADLINE_FIELD)
+                stale_team_deadline = True
         if setup == "long_term":
             notice_team_plan = active_class_plan(locked.classroom)
             if notice_team_plan is None:
@@ -1186,20 +1220,22 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
                 locked.save(update_fields=["slots", "updated_at"])
                 _asking_turn(locked, _TEAM_SETUP_FIELD)
                 stale_team = True
-        elif setup == "temp":
-            team_deadline = (
-                datetime.fromisoformat(slots["team_deadline"])
-                if slots.get("team_deadline")
-                else None
-            )
-            notice_team_plan = create_temp_plan(
-                locked.classroom, slots["title"], int(slots["team_size"]),
-                slots["team_mode"], team_deadline,
-            )
-            if slots["team_mode"] == "random":
-                random_fill(notice_team_plan)
 
-        if not stale_audience and not stale_team:
+        if not stale_audience and not stale_team and not invalid_team_audience and not stale_team_deadline:
+            # 6B REQ-E-05：所有检查通过后，同一事务里创建临时方案并写到
+            # Notice.team_plan；系统随机模式当场补齐（F-4：紧挨 publish_notice）。
+            if setup == "temp":
+                team_deadline = (
+                    datetime.fromisoformat(slots["team_deadline"])
+                    if slots.get("team_deadline")
+                    else None
+                )
+                notice_team_plan = create_temp_plan(
+                    locked.classroom, slots["title"], int(slots["team_size"]),
+                    slots["team_mode"], team_deadline,
+                )
+                if slots["team_mode"] == "random":
+                    random_fill(notice_team_plan)
             try:
                 notice = publish_notice(
                     classroom=locked.classroom,
@@ -1249,6 +1285,10 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
         raise FlowError("INVALID_AUDIENCE", "这个小组已经不存在，请重新选择对象")
     if stale_team:
         raise FlowError("STALE_TEAM_PLAN", "这个长期小组已经不存在，请重新设置组队")
+    if invalid_team_audience:
+        raise FlowError("TEAM_AUDIENCE_CONFLICT", "只发给小组时不能临时组队，请重新设置组队")
+    if stale_team_deadline:
+        raise FlowError("STALE_TEAM_DEADLINE", TEAM_DEADLINE_RETRY_MESSAGE)
     return None
 
 

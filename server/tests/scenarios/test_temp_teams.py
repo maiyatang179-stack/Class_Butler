@@ -114,3 +114,50 @@ def test_random_fill_keeps_existing_and_fills_least_first(two_classes, frozen_no
     )
     assert sum(counts) == 9, "补齐后人人都有组"
     assert max(counts) - min(counts) <= 1
+
+def test_join_temp_team_re_reads_plan_state(two_classes, frozen_now, django_user_model):
+    """F-1/F-2：加入前在锁事务里重读方案行——传入的内存对象过期时以数据库为准。"""
+    room = two_classes.class_a
+    plan = create_temp_plan(room, "组队", 3, "self", _NOW + timedelta(hours=1))
+    user, _ = _student_with_account(django_user_model, room, "T501", "戊一")
+    TeamPlan.objects.filter(pk=plan.pk).update(active=False)
+    with pytest.raises(ValueError, match="组队已结束"):
+        join_temp_team(user, plan, "第1组")
+    assert not TeamMember.objects.filter(plan=plan).exists()
+
+
+def test_join_temp_team_rejects_class_scope(two_classes, frozen_now, django_user_model):
+    """F-2：scope 不是 notice 的方案（长期小组）不能在这里加入。"""
+    room = two_classes.class_a
+    plan = TeamPlan.objects.create(
+        classroom=room, scope="class", title="长期小组", mode="self", active=True, team_size=3
+    )
+    Team.objects.create(plan=plan, name="第一组", sort=0)
+    user, _ = _student_with_account(django_user_model, room, "T502", "戊二")
+    with pytest.raises(ValueError, match="临时组队方案"):
+        join_temp_team(user, plan, "第一组")
+
+
+def test_join_temp_team_last_slot_not_oversized(two_classes, frozen_now, django_user_model):
+    """F-1：两人抢最后一个名额，后到者被拒，组内人数不超过 team_size。"""
+    room = two_classes.class_a
+    plan = create_temp_plan(room, "抢名额", 1, "self", _NOW + timedelta(hours=1))
+    u1, _ = _student_with_account(django_user_model, room, "T503", "己一")
+    u2, _ = _student_with_account(django_user_model, room, "T504", "己二")
+    join_temp_team(u1, plan, "第1组")
+    with pytest.raises(ValueError, match="已经满"):
+        join_temp_team(u2, plan, "第1组")
+    assert TeamMember.objects.filter(team__plan=plan).count() == 1
+
+
+def test_random_fill_re_reads_plan_state(two_classes, frozen_now):
+    """F-1：random_fill 在锁事务里重读方案行，以数据库的 team_size 为准。"""
+    room = two_classes.class_a
+    plan = create_temp_plan(room, "随机", 3, "random")
+    assert Membership.objects.filter(classroom=room, active=True).count() == 7
+    # 内存对象还是 3；数据库改成 2 后：3 组 × 每组 2 人 = 6，第 7 人无组可进
+    TeamPlan.objects.filter(pk=plan.pk).update(team_size=2)
+    filled = random_fill(plan)
+    assert filled == 6, "按数据库的 team_size=2 分组，只能装下 6 人"
+    for team in Team.objects.filter(plan=plan):
+        assert TeamMember.objects.filter(team=team).count() <= 2

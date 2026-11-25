@@ -135,44 +135,55 @@ def join_temp_team(user, plan, team_name) -> None:
     """6B：学生加入临时组队的小组。
 
     只能在学生自选模式、组队截止时间之前、且该组没满时加入。
+    F-1：事务内先锁方案行再查人数写入，两个学生同时抢最后一个名额
+    不会超上限；F-2：方案已结束或不是临时组队方案时拒绝。
     """
-    if plan.mode != TeamPlan.MODE_SELF:
-        raise ValueError("本次组队由系统分配，不能自选。")
-    if plan.join_deadline is not None and timezone.now() > plan.join_deadline:
-        raise ValueError("组队时间已截止，不能再加入。")
-    member = Membership.objects.filter(
-        classroom=plan.classroom, student__web_user=user, active=True
-    ).first()
-    if member is None:
-        raise Http404
-    team = Team.objects.filter(plan=plan, name=team_name).first()
-    if team is None:
-        raise ValueError("请选择本次组队中的小组。")
-    if plan.team_size is not None and (
-        TeamMember.objects.filter(team=team).exclude(membership=member).count() >= plan.team_size
-    ):
-        raise ValueError("这个小组已经满了，请选别的组。")
-    TeamMember.objects.update_or_create(plan=plan, membership=member, defaults={"team": team})
+    with transaction.atomic():
+        plan = TeamPlan.objects.select_for_update().get(pk=plan.pk)
+        if not plan.active:
+            raise ValueError("组队已结束。")
+        if plan.scope != TeamPlan.SCOPE_NOTICE:
+            raise ValueError("这不是临时组队方案，不能在这里加入。")
+        if plan.mode != TeamPlan.MODE_SELF:
+            raise ValueError("本次组队由系统分配，不能自选。")
+        if plan.join_deadline is not None and timezone.now() > plan.join_deadline:
+            raise ValueError("组队时间已截止，不能再加入。")
+        member = Membership.objects.filter(
+            classroom=plan.classroom, student__web_user=user, active=True
+        ).first()
+        if member is None:
+            raise Http404
+        team = Team.objects.filter(plan=plan, name=team_name).first()
+        if team is None:
+            raise ValueError("请选择本次组队中的小组。")
+        if plan.team_size is not None and (
+            TeamMember.objects.filter(team=team).exclude(membership=member).count() >= plan.team_size
+        ):
+            raise ValueError("这个小组已经满了，请选别的组。")
+        TeamMember.objects.update_or_create(plan=plan, membership=member, defaults={"team": team})
 
 
 def random_fill(plan) -> int:
     """6B：把还没分组的人随机放进没满的组，优先放人最少的组。
 
-    返回本次补齐的人数。
+    返回本次补齐的人数。F-1：事务内先锁方案行，防止并发加入与
+    补齐同时写人导致超上限。
     """
-    unassigned = list(
-        Membership.objects.filter(classroom=plan.classroom, active=True)
-        .exclude(pk__in=TeamMember.objects.filter(plan=plan).values("membership"))
-    )
-    random.shuffle(unassigned)
-    filled = 0
-    for member in unassigned:
-        teams = Team.objects.filter(plan=plan).annotate(member_count=Count("teammember"))
-        if plan.team_size is not None:
-            teams = teams.filter(member_count__lt=plan.team_size)
-        team = teams.order_by("member_count", "sort", "pk").first()
-        if team is None:
-            break
-        TeamMember.objects.create(plan=plan, team=team, membership=member)
-        filled += 1
-    return filled
+    with transaction.atomic():
+        plan = TeamPlan.objects.select_for_update().get(pk=plan.pk)
+        unassigned = list(
+            Membership.objects.filter(classroom=plan.classroom, active=True)
+            .exclude(pk__in=TeamMember.objects.filter(plan=plan).values("membership"))
+        )
+        random.shuffle(unassigned)
+        filled = 0
+        for member in unassigned:
+            teams = Team.objects.filter(plan=plan).annotate(member_count=Count("teammember"))
+            if plan.team_size is not None:
+                teams = teams.filter(member_count__lt=plan.team_size)
+            team = teams.order_by("member_count", "sort", "pk").first()
+            if team is None:
+                break
+            TeamMember.objects.create(plan=plan, team=team, membership=member)
+            filled += 1
+        return filled

@@ -7,7 +7,7 @@
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, OuterRef, Subquery
 from django.utils import timezone
 
 from apps.chat.models import DirectMessage
@@ -75,17 +75,23 @@ def send_due_reminders(now=None) -> int:
     """
     now = now or timezone.now()
     sent_total = 0
-    active_notices = Notice.objects.filter(status=Notice.STATUS_ACTIVE).select_related("classroom")
+    current_revision = NoticeRevision.objects.filter(
+        notice_id=OuterRef("pk"), revision=OuterRef("current_revision")
+    )
+    active_notices = Notice.objects.filter(status=Notice.STATUS_ACTIVE).annotate(
+        current_remind_at=Subquery(current_revision.values("remind_at")[:1]),
+        current_due_at=Subquery(current_revision.values("due_at")[:1]),
+    ).filter(current_remind_at__lte=now, current_due_at__gt=now)
     for notice in active_notices:
-        revision = notice.noticerevision_set.filter(revision=notice.current_revision).first()
-        if revision is None or revision.remind_at is None or revision.remind_at > now:
-            continue
         with transaction.atomic():
             locked = Notice.objects.select_for_update().get(pk=notice.pk)
             if locked.status != Notice.STATUS_ACTIVE:
                 continue
             current = locked.noticerevision_set.filter(revision=locked.current_revision).first()
-            if current is None or current.remind_at is None or current.remind_at > now:
+            if (
+                current is None or current.remind_at is None or current.remind_at > now
+                or current.due_at is None or current.due_at <= now
+            ):
                 continue
             already = DirectMessage.objects.filter(
                 notice=locked, kind="remind", notice_revision=locked.current_revision, batch=0

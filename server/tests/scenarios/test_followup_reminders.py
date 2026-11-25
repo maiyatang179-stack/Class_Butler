@@ -136,3 +136,19 @@ def test_remind_inactive_notice_raises(notified, frozen_now):
     with pytest.raises(RemindError) as exc:
         remind_notice(notice, "owner_a", None, now=_NOW)
     assert "无法催办" in exc.value.message
+
+
+@pytest.mark.parametrize("due_offset,remind_offset", [(-60, -120), (0, -60), (60, 1)])
+def test_due_reminder_outside_window(notified, frozen_now, due_offset, remind_offset):
+    notice, _ = notified
+    NoticeRevision.objects.filter(notice=notice).update(
+        due_at=_NOW + timedelta(minutes=due_offset),
+        remind_at=_NOW + timedelta(minutes=remind_offset),
+    )
+    assert send_due_reminders(now=_NOW) == 0
+    assert not DirectMessage.objects.filter(notice=notice, kind="remind").exists()
+
+
+def test_due_reminder_excludes_candidates_in_one_query(notified, frozen_now, django_assert_num_queries):
+    with django_assert_num_queries(1):
+        assert send_due_reminders(now=_NOW) == 0

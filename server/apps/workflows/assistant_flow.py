@@ -631,6 +631,21 @@ def answer_choice(draft: AssistantDraft, value: str, now: datetime | None = None
         _say(draft, AssistantTurn.ROLE_USER, value)
         _say(draft, AssistantTurn.ROLE_ASSISTANT, STALE_CHOICE_MESSAGE)
         return draft
+    if draft.asking == "followup_switch":
+        pending = draft.slots["pending_followup"]
+        if value == "放弃草稿并继续":
+            discard(draft)
+            return handle_text(start_or_resume(draft.user), pending["text"], now)
+        slots = dict(draft.slots)
+        slots.pop("pending_followup")
+        draft.slots = slots
+        draft.asking = pending["asking"]
+        draft.status = pending["status"]
+        draft.save(update_fields=["slots", "asking", "status", "updated_at"])
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "好的，保留当前草稿。")
+        if draft.status == AssistantDraft.STATUS_COLLECTING:
+            _advance(draft, now)
+        return draft
     return handle_text(draft, value, now)
 
 
@@ -845,6 +860,9 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
     draft = AssistantDraft.objects.get(pk=draft.pk)
     _say(draft, AssistantTurn.ROLE_USER, text)
 
+    if draft.asking == "followup_switch":
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "请先点选放弃草稿并继续或先不处理。")
+        return draft
     if _handle_followup(draft, text, now):
         return draft
 
@@ -1468,12 +1486,13 @@ def _find_duplicate(classroom, title: str, due, audience_label: str = ""):
     return revision.notice if revision is not None else None
 
 
-def _followup_command(text):
-    match = re.search(r"\b[A-Z]+-\d+\b", text, re.I)
+def _followup_command(text, now=None, tz_name="Asia/Shanghai"):
+    match = re.search(r"(?<![A-Za-z0-9])([A-Za-z]+-\d+)(?!\d)", text, re.I)
     if not match:
         return None
-    action = ("cancel" if "取消" in text else "remind" if "催" in text or "提醒" in text
-              else "revise" if "延期" in text or "改到" in text or "改时间" in text else None)
+    has_time = parse_when(text, now or timezone.now(), tz_name) is not None
+    action = ("revise" if has_time or any(word in text for word in ("延期", "改到", "改时间"))
+              else "cancel" if "取消" in text else "remind" if "催" in text or "提醒" in text else None)
     return (match.group().upper(), action) if action else None
 
 
@@ -1482,8 +1501,10 @@ def _followup_notice(draft, user):
         pk=draft.notice_id, classroom_id__in=managed_class_ids(user)
     ).select_related("classroom").first()
     allowed = can_remind if draft.slots.get("action") == "remind" else can_manage_class
-    if notice is None or not allowed(user, notice.classroom):
+    if notice is None:
         raise FlowError("NOT_FOUND", "没有找到这条通知")
+    if not allowed(user, notice.classroom):
+        raise FlowError("FORBIDDEN", "学委不能取消或修改通知，可以请老师操作；催办可以直接用")
     if notice.status != Notice.STATUS_ACTIVE:
         raise FlowError("INACTIVE", "通知已取消" if notice.status == Notice.STATUS_CANCELLED else "通知已归档")
     return notice
@@ -1505,9 +1526,22 @@ def _followup_card(draft):
 
 
 def _handle_followup(draft, text, now):
-    command = _followup_command(text)
+    command = _followup_command(text, now, draft.classroom.timezone if draft.classroom else "Asia/Shanghai")
     if draft.intent != "followup" and command is None:
         return False
+    if command and draft.intent == "publish" and (draft.template or draft.slots):
+        pending = draft.slots.get("pending_followup")
+        if pending is None:
+            pending = {"asking": draft.asking, "status": draft.status}
+        pending["text"] = text
+        draft.slots = dict(draft.slots, pending_followup=pending)
+        draft.asking = "followup_switch"
+        draft.status = AssistantDraft.STATUS_COLLECTING
+        draft.save(update_fields=["slots", "asking", "status", "updated_at"])
+        _say(draft, AssistantTurn.ROLE_ASSISTANT,
+             f"当前草稿还没发，先放弃它再处理 {command[0]}？",
+             ["放弃草稿并继续", "先不处理"], kind=AssistantTurn.KIND_ASK)
+        return True
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
         _say(draft, AssistantTurn.ROLE_ASSISTANT, "请先确认或放弃当前操作。")
         return True
@@ -1573,4 +1607,3 @@ def _confirm_followup(draft, user, now):
         locked.save(update_fields=["status", "updated_at"])
         _say(locked, AssistantTurn.ROLE_ASSISTANT, message, kind=AssistantTurn.KIND_PUBLISHED)
         return ConfirmResult(notice, 0)
-

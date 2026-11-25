@@ -195,8 +195,46 @@ def test_assistant_followup_permissions(notified, two_classes, frozen_now, djang
     for user, commands in [(monitor, ["取消", "延期到明天15点"]), (two_classes.user_b, ["提醒", "取消"])]:
         for command in commands:
             draft = start_or_resume(user)
-            with pytest.raises(FlowError, match="没有找到这条通知"):
+            with pytest.raises(FlowError, match="学委不能" if user == monitor else "没有找到这条通知"):
                 handle_text(draft, f"{command} {notice.short_code}", now=_NOW)
             discard(draft)
     draft = handle_text(start_or_resume(monitor), f"提醒 {notice.short_code}", now=_NOW)
     assert draft.status == "confirming"
+
+
+@pytest.mark.parametrize("text,action", [
+    ("取消CW-013", "cancel"), ("催一下CW-013", "remind"),
+    ("CW-013延期到周五18点", "revise"), ("把CW-013改到明天下午3点", "revise"),
+    ("CW-013 延期到周五18点，提前2小时提醒", "revise"),
+    ("CW-013周五18点，提醒", "revise"),
+])
+def test_followup_command_without_spaces(text, action, frozen_now):
+    from apps.workflows.assistant_flow import _followup_command
+    assert _followup_command(text, _NOW) == ("CW-013", action)
+
+
+@pytest.mark.parametrize("proceed", [False, True])
+@pytest.mark.parametrize("status", ["collecting", "confirming"])
+def test_followup_preserves_publish_draft(notified, two_classes, frozen_now, proceed, status):
+    from apps.workflows.assistant_flow import answer_choice, handle_text, start_or_resume
+    notice, _ = notified
+    draft = start_or_resume(two_classes.user_a)
+    draft.template = "homework"
+    draft.slots = {"title": "原来的通知"}
+    draft.status = status
+    draft.save()
+    draft = handle_text(draft, f"取消{notice.short_code}", now=_NOW)
+    assert draft.slots["title"] == "原来的通知"
+    assert draft.asking == "followup_switch"
+    invalid = answer_choice(draft, "伪造选项", now=_NOW)
+    assert invalid.asking == "followup_switch"
+    result = answer_choice(draft, "放弃草稿并继续" if proceed else "先不处理", now=_NOW)
+    if proceed:
+        assert result.intent == "followup"
+        assert result.status == "confirming"
+        draft.refresh_from_db()
+        assert draft.status == "discarded"
+    else:
+        assert result.intent == "publish"
+        assert result.slots["title"] == "原来的通知"
+        assert "pending_followup" not in result.slots

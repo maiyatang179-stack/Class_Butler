@@ -136,6 +136,8 @@ def _editable_field(draft, field: str) -> bool:
     6A：audience 同样不走模板字段校验，只看 can_change_audience。
     6B：team_setup 各模板都有，只看 can_change_team_setup。
     """
+    if draft.intent == "followup":
+        return False
     if field not in EDITABLE_FIELDS:
         return False
     if draft.status != AssistantDraft.STATUS_CONFIRMING:
@@ -188,15 +190,15 @@ def _page(request):
     asking_turn = None
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
         confirm_turn = ensure_card(draft)
-        template_fields = {f.key for f in TEMPLATES[draft.template].fields}
+        template_fields = {f.key for f in TEMPLATES[draft.template].fields} if draft.intent == "publish" else set()
         for key in EDITABLE_FIELDS:
             if key in template_fields:
                 editable.append((key, field_of(draft.template, key).label))
-        if can_change_on_behalf(draft):
+        if draft.intent == "publish" and can_change_on_behalf(draft):
             editable.insert(0, ("on_behalf_of", "发布身份"))
-        if can_change_audience(draft):
+        if draft.intent == "publish" and can_change_audience(draft):
             editable.insert(0, ("audience", "对象"))
-        if can_change_team_setup(draft):
+        if draft.intent == "publish" and can_change_team_setup(draft):
             editable.append(("team_setup", "组队"))
     if draft.asking:
         asking_turn = draft.turns.filter(

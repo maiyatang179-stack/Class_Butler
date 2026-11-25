@@ -152,3 +152,51 @@ def test_due_reminder_outside_window(notified, frozen_now, due_offset, remind_of
 def test_due_reminder_excludes_candidates_in_one_query(notified, frozen_now, django_assert_num_queries):
     with django_assert_num_queries(1):
         assert send_due_reminders(now=_NOW) == 0
+
+
+@pytest.mark.parametrize("command,action", [("延期到明天下午3点", "revise"), ("取消", "cancel"), ("催一下", "remind")])
+def test_assistant_followup(notified, two_classes, frozen_now, command, action):
+    from apps.workflows.assistant_flow import confirm, handle_text, start_or_resume
+    notice, _ = notified
+    draft = handle_text(start_or_resume(two_classes.user_a), f"{notice.short_code} {command}", now=_NOW)
+    assert draft.intent == "followup"
+    assert draft.status == "confirming"
+    confirm(draft, two_classes.user_a, now=_NOW)
+    notice.refresh_from_db()
+    if action == "revise":
+        assert notice.current_revision == 2
+    elif action == "cancel":
+        assert notice.status == "cancelled"
+    else:
+        assert DirectMessage.objects.filter(notice=notice, kind="remind").exists()
+
+
+
+def test_assistant_followup_retry_and_throttle(notified, two_classes, frozen_now):
+    from apps.workflows.assistant_flow import FlowError, confirm, discard, handle_text, start_or_resume
+    notice, _ = notified
+    draft = handle_text(start_or_resume(two_classes.user_a), f"{notice.short_code} 延期到不知道", now=_NOW)
+    assert draft.asking == "due_at"
+    draft = handle_text(draft, "明天下午3点", now=_NOW)
+    assert draft.status == "confirming"
+    discard(draft)
+    remind_notice(notice, "owner_a", two_classes.user_a, now=_NOW)
+    draft = handle_text(start_or_resume(two_classes.user_a), f"提醒 {notice.short_code}", now=_NOW)
+    with pytest.raises(FlowError, match="刚催办过"):
+        confirm(draft, two_classes.user_a, now=_NOW)
+
+
+def test_assistant_followup_permissions(notified, two_classes, frozen_now, django_user_model):
+    from apps.roster.models import ClassRole
+    from apps.workflows.assistant_flow import FlowError, discard, handle_text, start_or_resume
+    notice, _ = notified
+    monitor = django_user_model.objects.create_user("followup_monitor")
+    ClassRole.objects.create(classroom=two_classes.class_a, web_user=monitor, role="monitor")
+    for user, commands in [(monitor, ["取消", "延期到明天15点"]), (two_classes.user_b, ["提醒", "取消"])]:
+        for command in commands:
+            draft = start_or_resume(user)
+            with pytest.raises(FlowError, match="没有找到这条通知"):
+                handle_text(draft, f"{command} {notice.short_code}", now=_NOW)
+            discard(draft)
+    draft = handle_text(start_or_resume(monitor), f"提醒 {notice.short_code}", now=_NOW)
+    assert draft.status == "confirming"

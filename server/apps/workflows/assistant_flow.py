@@ -19,9 +19,11 @@ from django.utils import timezone
 from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage, DirectMessage
 from apps.notices.models import Notice, NoticeRevision
 from apps.roster.models import ClassRole, Classroom, Membership, Team, TeamMember
-from apps.roster.permissions import can_publish, is_monitor, managed_class_ids
+from apps.roster.permissions import can_manage_class, can_publish, can_remind, is_monitor, managed_class_ids
 from apps.roster.selectors import active_class_plan, class_teachers, unassigned_members
 from apps.roster.teams import create_temp_plan, random_fill
+from apps.workflows.class_actions import cancel_notice
+from apps.workflows.followups import RemindError, remind_notice
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
@@ -35,6 +37,7 @@ from apps.workflows.notice_templates import (
     with_defaults,
 )
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
+from apps.workflows.revise_notice import ReviseError, revise_notice
 
 DETAILS_FIELDS = ("location", "materials", "link", "submit_method")
 
@@ -586,6 +589,8 @@ def choose_template(draft: AssistantDraft, key: str, now: datetime | None = None
     if key not in TEMPLATES:
         raise FlowError("UNKNOWN_TEMPLATE", "未知的通知模板")
     now = now or timezone.now()
+    if draft.intent == "followup":
+        raise FlowError("FOLLOWUP_OPEN", "请先确认或放弃当前跟进操作")
     draft.template = key
     draft.status = AssistantDraft.STATUS_COLLECTING
     draft.asking = ""
@@ -657,7 +662,7 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
     """
     now = now or timezone.now()
     text = text.strip()
-    if not text:
+    if not text or _followup_command(text):
         return []
     draft = AssistantDraft.objects.filter(
         user=user, status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
@@ -839,6 +844,9 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
         return draft
     draft = AssistantDraft.objects.get(pk=draft.pk)
     _say(draft, AssistantTurn.ROLE_USER, text)
+
+    if _handle_followup(draft, text, now):
+        return draft
 
     if draft.classroom is None:
         _say(draft, AssistantTurn.ROLE_ASSISTANT, "请先选择要在哪个班发通知。")
@@ -1103,6 +1111,8 @@ def confirm(draft: AssistantDraft, user, now: datetime | None = None) -> Confirm
     返回 None 表示本次未发布。
     """
     now = now or timezone.now()
+    if draft.intent == "followup":
+        return _confirm_followup(draft, user, now)
     stale_audience = False
     stale_team = False
     invalid_team_audience = False
@@ -1360,6 +1370,8 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     提醒行显示实际生效的值（B-5）：来不及的档位自动降档并注明。
     """
     now = now or timezone.now()
+    if draft.intent == "followup":
+        return _followup_card(draft)
     slots, filled = with_defaults(draft.template, draft.slots)
     classroom = draft.classroom
     audience_count = Membership.objects.filter(classroom=classroom, active=True).count()
@@ -1454,3 +1466,111 @@ def _find_duplicate(classroom, title: str, due, audience_label: str = ""):
         .first()
     )
     return revision.notice if revision is not None else None
+
+
+def _followup_command(text):
+    match = re.search(r"\b[A-Z]+-\d+\b", text, re.I)
+    if not match:
+        return None
+    action = ("cancel" if "取消" in text else "remind" if "催" in text or "提醒" in text
+              else "revise" if "延期" in text or "改到" in text or "改时间" in text else None)
+    return (match.group().upper(), action) if action else None
+
+
+def _followup_notice(draft, user):
+    notice = Notice.objects.filter(
+        pk=draft.notice_id, classroom_id__in=managed_class_ids(user)
+    ).select_related("classroom").first()
+    allowed = can_remind if draft.slots.get("action") == "remind" else can_manage_class
+    if notice is None or not allowed(user, notice.classroom):
+        raise FlowError("NOT_FOUND", "没有找到这条通知")
+    if notice.status != Notice.STATUS_ACTIVE:
+        raise FlowError("INACTIVE", "通知已取消" if notice.status == Notice.STATUS_CANCELLED else "通知已归档")
+    return notice
+
+
+def _followup_card(draft):
+    notice = _followup_notice(draft, draft.user)
+    revision = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision)
+    count = notice.assignment_set.filter(done_at__isnull=True, revoked_at__isnull=True).count()
+    target = f"{notice.short_code}「{revision.title}」"
+    action = draft.slots["action"]
+    if action == "revise":
+        old = _local(revision.due_at, notice.classroom.timezone).strftime("%m月%d日 %H:%M") if revision.due_at else "未设置"
+        new = _local(_load_due(draft.slots), notice.classroom.timezone).strftime("%m月%d日 %H:%M")
+        text = f"要把 {target} 的截止时间从 {old} 改到 {new}"
+    else:
+        text = f"要{'取消' if action == 'cancel' else '催办'} {target}"
+    return f"{text}，会私聊通知 {count} 位还没完成的同学。"
+
+
+def _handle_followup(draft, text, now):
+    command = _followup_command(text)
+    if draft.intent != "followup" and command is None:
+        return False
+    if draft.status == AssistantDraft.STATUS_CONFIRMING:
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, "请先确认或放弃当前操作。")
+        return True
+    if command:
+        code, action = command
+        notice = Notice.objects.filter(short_code=code, classroom_id__in=managed_class_ids(draft.user)).first()
+        if notice is None:
+            raise FlowError("NOT_FOUND", "没有找到这条通知")
+        draft.notice = notice
+        draft.slots = {"action": action, "revision": notice.current_revision}
+        _followup_notice(draft, draft.user)
+        draft.intent = "followup"
+        draft.classroom = notice.classroom
+        draft.template = ""
+        draft.queue = []
+    _followup_notice(draft, draft.user)
+    if draft.slots["action"] == "revise":
+        due = parse_when(text, now, draft.classroom.timezone)
+        if due is None or due <= now:
+            draft.asking = "due_at"
+            draft.save()
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, TIME_RETRY_MESSAGE if due is None else PAST_TIME_MESSAGE,
+                 [label for label, _ in due_at_choices(now, draft.classroom.timezone)], kind=AssistantTurn.KIND_ASK)
+            return True
+        draft.slots["due_at"] = _iso(due)
+    draft.status = AssistantDraft.STATUS_CONFIRMING
+    draft.asking = ""
+    draft.save()
+    _say(draft, AssistantTurn.ROLE_ASSISTANT, _followup_card(draft), kind=AssistantTurn.KIND_CARD)
+    return True
+
+
+def _confirm_followup(draft, user, now):
+    with transaction.atomic():
+        locked = AssistantDraft.objects.select_for_update().get(pk=draft.pk)
+        if locked.user_id != user.pk:
+            raise FlowError("NOT_FOUND", "没有找到这条通知")
+        if locked.status == AssistantDraft.STATUS_PUBLISHED:
+            return ConfirmResult(locked.notice, 0)
+        if locked.status != AssistantDraft.STATUS_CONFIRMING:
+            raise FlowError("NOT_CONFIRMING", "请先补齐信息")
+        Notice.objects.select_for_update().get(pk=locked.notice_id)
+        notice = _followup_notice(locked, user)
+        action = locked.slots["action"]
+        try:
+            if action == "revise":
+                due = _load_due(locked.slots)
+                if due <= now:
+                    locked.status = AssistantDraft.STATUS_COLLECTING
+                    return _handle_followup(locked, "", now)
+                notice = revise_notice(notice_id=notice.pk, actor=user.username, actor_user=user,
+                                       changes={"due_at": due}, expected_revision=locked.slots["revision"])
+                message = "已修改截止时间，并私聊通知未完成的同学。"
+            elif action == "cancel":
+                cancel_notice(notice, user.username, user)
+                message = "已取消通知，并私聊通知未完成的同学。"
+            else:
+                sent = remind_notice(notice, user.username, user, now=now)
+                message = f"已催办，私聊提醒 {sent} 位同学。"
+        except (RemindError, ReviseError) as exc:
+            raise FlowError("FOLLOWUP_FAILED", exc.message) from exc
+        locked.status = AssistantDraft.STATUS_PUBLISHED
+        locked.save(update_fields=["status", "updated_at"])
+        _say(locked, AssistantTurn.ROLE_ASSISTANT, message, kind=AssistantTurn.KIND_PUBLISHED)
+        return ConfirmResult(notice, 0)
+

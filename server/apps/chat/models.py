@@ -59,6 +59,11 @@ class AssistantDraft(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="assistant_drafts")
     classroom = models.ForeignKey("roster.Classroom", null=True, blank=True, on_delete=models.PROTECT)
     template = models.CharField(max_length=16, blank=True, default="")
+    intent = models.CharField(
+        max_length=16, default="publish",
+        choices=[("publish", "发通知"), ("followup", "跟进已发通知")],
+        verbose_name="草稿用途（第 7 批：发通知或跟进指令）",
+    )
     slots = models.JSONField(default=dict)
     queue = models.JSONField(default=list, blank=True, verbose_name="待处理的多事项队列")
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_COLLECTING)

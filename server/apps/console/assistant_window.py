@@ -13,7 +13,7 @@ from django.shortcuts import redirect, render
 
 from apps.chat.models import AssistantDraft, AssistantRequest, AssistantTurn
 from apps.roster.models import Classroom
-from apps.roster.permissions import managed_class_ids, manages_any_class
+from apps.roster.permissions import is_admin, managed_class_ids, manages_any_class
 from apps.workflows.assistant_flow import (
     FlowError,
     answer_choice,
@@ -31,6 +31,11 @@ from apps.workflows.assistant_flow import (
     prefetch_ai,
     start_or_resume,
 )
+from apps.workflows.assistant_prefs import (
+    ai_available,
+    deep_thinking_enabled,
+    set_deep_thinking,
+)
 from apps.workflows.notice_templates import TEMPLATES, field_of, template_buttons
 
 EDITABLE_FIELDS = ("title", "due_at", "location", "materials", "link", "submit_method", "remind_before", "on_behalf_of", "audience", "team_setup")
@@ -47,7 +52,7 @@ def assistant_chat(request):
     return _page(request)
 
 
-ACTIONS = ("template", "text", "choice", "confirm", "edit", "discard", "class")
+ACTIONS = ("template", "text", "choice", "confirm", "edit", "discard", "class", "thinking")
 
 
 def _validate_params(request) -> HttpResponseBadRequest | None:
@@ -68,6 +73,8 @@ def _validate_params(request) -> HttpResponseBadRequest | None:
             uuid.UUID(raw)
         except ValueError:
             return HttpResponseBadRequest("请选择要切换的班级")
+    if action == "thinking" and request.POST.get("value", "") not in ("on", "off"):
+        return HttpResponseBadRequest("深度思考开关的值应为 on 或 off")
     return None
 
 
@@ -126,6 +133,9 @@ def _dispatch(request, action, ai_items=None):
         discard(start_or_resume(user))
     elif action == "class":
         _switch_class(request)
+    elif action == "thinking":
+        # 第 10 批：只切换开关，不读草稿不插消息（绝不调 start_or_resume）
+        set_deep_thinking(user, request.POST.get("value", "") == "on")
     return None
 
 
@@ -222,5 +232,8 @@ def _page(request):
             "asking_turn": asking_turn,
             "published_turn": published_turn,
             "request_id": uuid.uuid4(),
+            "deep_thinking_on": deep_thinking_enabled(user),
+            "ai_ready": ai_available(),
+            "is_admin_user": is_admin(user),
         },
     )

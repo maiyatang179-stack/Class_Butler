@@ -10,6 +10,11 @@
 {% for c in classes %}<option value="{{ c.pk }}" {% if classroom and c.pk == classroom.pk %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
 </select></form>
 {% elif classroom %}<span class="current-class">{{ classroom.name }}</span>{% endif %}
+<form method="post" class="thinking-form" action="{% url 'assistant-chat' %}" id="thinking-form">{% csrf_token %}
+<input type="hidden" name="action" value="thinking"><input type="hidden" name="request_id" value="{{ request_id }}">
+<input type="hidden" name="value" value="{% if deep_thinking_on %}off{% else %}on{% endif %}">
+<button class="btn btn-light thinking-btn" type="submit" id="thinking-btn" aria-pressed="{% if deep_thinking_on %}true{% else %}false{% endif %}"><span class="long">深度思考：{% if deep_thinking_on %}开{% else %}关{% endif %}</span><span class="short">思考：{% if deep_thinking_on %}开{% else %}关{% endif %}</span></button>
+{% if deep_thinking_on and not ai_ready %}<span class="ai-hint">未配置 AI，暂按规则识别{% if is_admin_user %} <a href="{% url 'ai-settings' %}">去设置</a>{% endif %}</span>{% endif %}</form>
 {% if draft.status == 'collecting' or draft.status == 'confirming' %}
 <form method="post" class="restart-form inline" action="{% url 'assistant-chat' %}" id="restart-form">{% csrf_token %}
 <input type="hidden" name="action" value="discard"><input type="hidden" name="request_id" value="{{ request_id }}">

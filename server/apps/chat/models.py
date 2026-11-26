@@ -135,3 +135,14 @@ class DirectMessage(models.Model):
             )
         ]
         indexes = [models.Index(fields=["recipient", "-created_at"])]
+
+class AssistantPreference(models.Model):
+    """班务助手个人偏好：深度思考开关（第 10 批）。
+
+    无记录视为“开”（deep_thinking=True），读取语义由
+    workflows.assistant_prefs.deep_thinking_enabled 承担；
+    只在用户第一次切换时才创建记录。
+    """
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    deep_thinking = models.BooleanField(default=True)

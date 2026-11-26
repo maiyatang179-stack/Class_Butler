@@ -22,6 +22,7 @@ from apps.roster.models import ClassRole, Classroom, Membership, Team, TeamMembe
 from apps.roster.permissions import can_manage_class, can_publish, can_remind, is_monitor, managed_class_ids
 from apps.roster.selectors import active_class_plan, class_teachers, unassigned_members
 from apps.roster.teams import create_temp_plan, random_fill
+from apps.workflows.assistant_prefs import deep_thinking_enabled
 from apps.workflows.class_actions import cancel_notice
 from apps.workflows.followups import RemindError, remind_notice
 from apps.workflows.notice_templates import (
@@ -674,7 +675,11 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
     D-16：没有进行中草稿时按 start_or_resume 的规则只读推断班级——
     只管一个班就用这个班的时区调用（发完一条接着发下一条的第一句话
     也能预取）；管多个班不调用（之后本来就要先选班）。不在预取里建草稿。
+    第 10 批：用户关闭深度思考开关时直接返回空列表，不做任何文本
+    判断与网络准备（零网络请求）。
     """
+    if not deep_thinking_enabled(user):
+        return []
     now = now or timezone.now()
     text = text.strip()
     if not text or _followup_command(text):

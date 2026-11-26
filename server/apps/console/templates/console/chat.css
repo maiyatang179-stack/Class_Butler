@@ -92,13 +92,15 @@ body{font-size:16px;background:#f4f4f4}
 .ai-hint{font-size:12px;color:#7a5b33;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ai-hint a{color:#377459;font-size:12px}
 .thinking-btn .short{display:none}
-@media(max-width:700px){
- .template-row{padding:2px 0 6px}
- .template-btn{padding:5px 10px;font-size:13px}
- .class-switch select{max-width:34vw}
- .thinking-btn{padding:5px 10px;font-size:13px}
- .thinking-btn .long{display:none}
- .thinking-btn .short{display:inline}
- .thread-head{flex-wrap:wrap}
- .ai-hint{flex-basis:100%;order:9;white-space:normal}
-}
+ @media(max-width:700px){
+  .template-row{padding:2px 0 6px}
+  .template-btn{padding:5px 10px;font-size:13px}
+  .class-switch select{max-width:34vw}
+  .thinking-btn{padding:5px 10px;font-size:13px}
+  .thinking-btn .long{display:none}
+  .thinking-btn .short{display:inline}
+  .thread-head{flex-wrap:wrap;height:auto;min-height:56px;padding:8px 14px;row-gap:6px}
+  .thread-head h2{flex:0 0 auto;overflow:visible;white-space:nowrap;text-overflow:clip}
+  .thinking-form{flex-basis:100%;order:8}
+  .ai-hint{order:9;white-space:normal}
+ }

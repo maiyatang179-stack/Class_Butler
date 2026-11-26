@@ -13,7 +13,7 @@ from django.shortcuts import redirect, render
 
 from apps.chat.models import AssistantDraft, AssistantRequest, AssistantTurn
 from apps.roster.models import Classroom
-from apps.roster.permissions import managed_class_ids, manages_any_class
+from apps.roster.permissions import is_admin, managed_class_ids, manages_any_class
 from apps.workflows.assistant_flow import (
     FlowError,
     answer_choice,
@@ -234,5 +234,6 @@ def _page(request):
             "request_id": uuid.uuid4(),
             "deep_thinking_on": deep_thinking_enabled(user),
             "ai_ready": ai_available(),
+            "is_admin_user": is_admin(user),
         },
     )

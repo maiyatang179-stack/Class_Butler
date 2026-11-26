@@ -239,6 +239,19 @@ class TestPageRender:
         assert "未配置 AI，暂按规则识别" in body
         assert f'href="{reverse("ai-settings")}"' not in body, "老师不应看到设置链接"
 
+    def test_template_permission_uses_is_admin_context(self, two_classes):
+        from pathlib import Path
+
+        from django.apps import apps as dj_apps
+
+        template_path = (
+            Path(dj_apps.get_app_config("console").path)
+            / "templates" / "console" / "assistant_chat.html"
+        )
+        source = template_path.read_text(encoding="utf-8")
+        assert "is_superuser" not in source, "模板不得用 user.is_superuser，权限判断只能走 permissions.is_admin"
+        assert "is_admin_user" in source, "模板应使用视图传入的 is_admin_user 变量"
+
     def test_page_no_hint_when_ai_ready(self, two_classes, client, settings):
         settings.MODEL_BASE_URL = AI_READY_SETTINGS["MODEL_BASE_URL"]
         settings.MODEL_NAME = AI_READY_SETTINGS["MODEL_NAME"]
@@ -296,6 +309,15 @@ def test_mobile_assistant_toggle_layout(live_server, two_classes, frozen_now, mo
         assert btn.get_attribute("aria-pressed") is not None
         assert page.eval_on_selector("#thinking-btn .short", "el => getComputedStyle(el).display") != "none"
         assert page.eval_on_selector("#thinking-btn .long", "el => getComputedStyle(el).display") == "none"
+        assert "思考：开" in btn.inner_text(), "手机端开关文字必须写明开还是关"
+        title = page.query_selector(".thread-head h2")
+        assert title is not None
+        title_text = title.inner_text()
+        assert title_text.strip() == "班务助手", f"标题不得被截断，实际 {title_text!r}"
+        title_clip = page.eval_on_selector(
+            ".thread-head h2", "el => el.scrollWidth > el.clientWidth"
+        )
+        assert title_clip is not True, "标题文字被截断"
         ctx.close()
         browser.close()
 

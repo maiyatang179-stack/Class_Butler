@@ -54,7 +54,8 @@
   data.append('api_key',form.elements['api_key'].value);
   data.append('timeout',form.elements['timeout'].value);
   try{
-   const res=await fetch(form.dataset.modelsUrl,{method:'POST',body:data,credentials:'same-origin'});
+   const res=await fetch(form.dataset.modelsUrl,{method:'POST',body:data,credentials:'same-origin',redirect:'manual',headers:{'Accept':'application/json'}});
+   if(res.type==='opaqueredirect'||res.status===401){showError('登录已过期，请刷新页面重新登录');return;}
    let body={};
    try{body=await res.json();}catch(e){body={error:'获取失败，请稍后再试'};}
    if(!res.ok||!Array.isArray(body.models)){showError(body.error||'获取失败，请稍后再试');return;}
@@ -70,6 +71,7 @@
   finally{btn.disabled=false;btn.textContent='获取模型列表';}
  });
  choices.addEventListener('change',function(){if(choices.value) modelInput.value=choices.value;});
+ form.elements['base_url'].addEventListener('input',function(){picker.hidden=true;choices.replaceChildren();errorBox.hidden=true;});
 })();
 </script>
 {% endblock %}

@@ -1,6 +1,8 @@
 from datetime import timedelta
 from urllib.parse import urlsplit
 
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.utils import timezone
 
 from apps.interpretation.configuration import RECONFIGURE_MESSAGE, active_configuration, cipher
@@ -15,9 +17,12 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1")
 def normalize_base_url(value: str) -> str:
     """校验并规范 API 基础地址（去掉末尾斜杠）；不合规时抛 ValueError（中文说明）。"""
     value = (value or "").strip().rstrip("/")
-    url = urlsplit(value)
-    if url.scheme not in ("http", "https") or not url.hostname:
-        raise ValueError("请填写完整的 API 基础地址，例如 https://api.example.com/v1")
+    try:
+        URLValidator(schemes=["http", "https"])(value)
+        url = urlsplit(value)
+        _ = url.port  # 端口不是数字或超出范围时抛 ValueError
+    except (ValidationError, ValueError):
+        raise ValueError("请填写完整的 API 基础地址，例如 https://api.example.com/v1") from None
     if url.username or url.password or url.query or url.fragment:
         raise ValueError("请填写不含账号、参数和片段的基础地址")
     if url.scheme != "https" and url.hostname not in LOCAL_HOSTS:

@@ -2,6 +2,7 @@ from django import forms
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
+from django.views.decorators.debug import sensitive_post_parameters
 
 from apps.roster.permissions import is_admin
 from apps.workflows.model_settings import configure, current, fetch_models, normalize_base_url
@@ -31,6 +32,7 @@ def _require_admin(request):
         raise Http404
 
 
+@sensitive_post_parameters("api_key")
 @login_required
 def settings_page(request):
     _require_admin(request)
@@ -60,6 +62,7 @@ def _timeout(raw) -> int:
     return max(MIN_TIMEOUT, min(value, MAX_TIMEOUT))
 
 
+@sensitive_post_parameters("api_key")
 @login_required
 def model_list(request):
     """拉取模型列表（只读）。返回 {"models": [...]} 或 {"error": "中文说明"}，绝不回显密钥。"""

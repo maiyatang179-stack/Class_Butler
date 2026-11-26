@@ -1,5 +1,7 @@
 """第 9 批：AI 设置页拉取模型列表。全部 mock httpx，不访问网络。"""
 
+from contextlib import contextmanager
+
 import httpx
 import pytest
 from cryptography.fernet import Fernet
@@ -25,22 +27,24 @@ class FakeGet:
         self.status, self.json, self.text, self.raises = status, json, text, raises
         self.calls = []
 
-    def __call__(self, url, headers=None, timeout=None, follow_redirects=None):
-        self.calls.append({"url": url, "headers": headers, "timeout": timeout,
+    @contextmanager
+    def __call__(self, method, url, headers=None, timeout=None, follow_redirects=None):
+        self.calls.append({"method": method, "url": url, "headers": headers, "timeout": timeout,
                            "follow_redirects": follow_redirects})
         if self.raises is not None:
             raise self.raises
-        request = httpx.Request("GET", url)
+        request = httpx.Request(method, url)
         if self.text is not None:
-            return httpx.Response(self.status, text=self.text, request=request)
-        return httpx.Response(self.status, json=self.json, request=request)
+            yield httpx.Response(self.status, text=self.text, request=request)
+        else:
+            yield httpx.Response(self.status, json=self.json, request=request)
 
 
 @pytest.fixture
 def fake_get(monkeypatch):
     def install(**kwargs):
         fake = FakeGet(**kwargs)
-        monkeypatch.setattr(model_list.httpx, "get", fake)
+        monkeypatch.setattr(model_list.httpx, "stream", fake)
         return fake
     return install
 
@@ -90,6 +94,9 @@ def test_list_capped_at_max_models(fake_get):
     ({"text": "<html>not json</html>"}, "返回内容无法识别"),
     ({"json": {"data": "oops"}}, "返回内容无法识别"),
     ({"json": {"data": []}}, "没有找到可用模型"),
+    ({"raises": httpx.InvalidURL("bad")}, "地址格式不正确"),
+    ({"raises": UnicodeEncodeError("idna", "x", 0, 1, "label too long")}, "地址格式不正确"),
+    ({"text": "x" * (model_list.MAX_BODY_BYTES + 1)}, "返回内容过大"),
 ])
 def test_errors_have_chinese_message_without_secret(fake_get, kwargs, expected):
     fake_get(**kwargs)
@@ -148,6 +155,10 @@ def test_blank_key_undecryptable_saved_key_asks_to_refill(fake_get, settings):
     ("https://models.example.com/v1?x=1", "不含账号"),
     ("ftp://localhost/v1", "完整的 API 基础地址"),
     ("not a url", "完整的 API 基础地址"),
+    ("https://a.com:abc/v1", "完整的 API 基础地址"),
+    ("https://a.com:99999/v1", "完整的 API 基础地址"),
+    ("https://xn--/v1", "完整的 API 基础地址"),
+    ("https://exa mple.com/v1", "完整的 API 基础地址"),
 ])
 def test_invalid_url_rejected_without_request(fake_get, url, expected):
     fake = fake_get(json={"data": [{"id": "m"}]})
@@ -193,6 +204,19 @@ def test_endpoint_error_json_without_secret(fake_get, admin_client):
     assert response.status_code == 400
     assert "API Key 不对" in response.json()["error"]
     assert TYPED_KEY not in response.content.decode()
+
+
+def test_api_key_marked_sensitive_in_both_views(rf):
+    from apps.console import ai_settings
+
+    for view in (ai_settings.settings_page, ai_settings.model_list):
+        request = rf.post("/x", {"api_key": "k"})
+        request.user = User(is_superuser=False)
+        try:
+            view(request)
+        except Exception:  # noqa: BLE001 - 只关心装饰器给请求打上的标记
+            pass
+        assert request.sensitive_post_parameters == ("api_key",)
 
 
 def test_endpoint_get_not_allowed_for_admin(admin_client):

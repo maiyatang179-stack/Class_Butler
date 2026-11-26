@@ -5,6 +5,7 @@ from apps.console import ai_settings, assistant_window, campus, groups, reminder
 urlpatterns = [
     path("classes/<uuid:class_id>/groups/", groups.group_page, name="class-groups"),
     path("settings/ai/", ai_settings.settings_page, name="ai-settings"),
+    path("settings/ai/models/", ai_settings.model_list, name="ai-model-list"),
     path("service-worker.js", reminders.service_worker, name="service-worker"),
     path("tasks/push/", reminders.subscription, name="push-subscription"),
     path("tasks/", campus.tasks, name="my-tasks"),

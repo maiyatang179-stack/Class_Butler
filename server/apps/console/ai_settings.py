@@ -1,38 +1,42 @@
-from urllib.parse import urlsplit
-
 from django import forms
 from django.contrib.auth.decorators import login_required
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import render
 
-from apps.workflows.model_settings import configure, current
+from apps.roster.permissions import is_admin
+from apps.workflows.model_settings import configure, current, fetch_models, normalize_base_url
+
+MIN_TIMEOUT, MAX_TIMEOUT = 5, 180
 
 
 class SettingsForm(forms.Form):
-    base_url = forms.URLField(assume_scheme="https", label="API 基础地址", help_text="OpenAI 兼容接口，通常以 /v1 结尾")
-    model = forms.CharField(label="模型名称", max_length=200)
+    base_url = forms.URLField(assume_scheme="https", label="API 基础地址",
+                              help_text="OpenAI 兼容接口，通常以 /v1 结尾")
     api_key = forms.CharField(label="API Key", required=False, widget=forms.PasswordInput,
-                              help_text="留空沿用已保存密钥，更换服务地址需重新填写")
-    timeout = forms.IntegerField(label="超时（秒）", min_value=5, max_value=180)
+                              help_text="留空沿用已保存的密钥；更换服务地址时需要重新填写")
+    model = forms.CharField(label="模型", max_length=200,
+                            help_text="可以点“获取模型列表”后从下拉框选择，也可以直接填写")
+    timeout = forms.IntegerField(label="超时（秒）", min_value=MIN_TIMEOUT, max_value=MAX_TIMEOUT)
     structured = forms.BooleanField(label="服务支持 JSON Schema 输出", required=False)
 
     def clean_base_url(self):
-        value = self.cleaned_data["base_url"].rstrip("/")
-        url = urlsplit(value)
-        if url.username or url.password or url.query or url.fragment:
-            raise forms.ValidationError("请填写不含账号、参数和片段的基础地址")
-        if url.scheme != "https" and url.hostname not in ("localhost", "127.0.0.1"):
-            raise forms.ValidationError("远程模型接口需要 HTTPS")
-        return value
+        try:
+            return normalize_base_url(self.cleaned_data["base_url"])
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from None
+
+
+def _require_admin(request):
+    if not is_admin(request.user):
+        raise Http404
 
 
 @login_required
 def settings_page(request):
-    if not request.user.is_superuser:
-        raise Http404
+    _require_admin(request)
     config, has_key = current()
     initial = {"base_url": config.base_url, "model": config.model,
-               "timeout": config.timeout, "structured": config.structured}
+               "timeout": int(config.timeout), "structured": config.structured}
     form = SettingsForm(request.POST if request.method == "POST" else None, initial=initial)
     status = ""
     if request.method == "POST" and form.is_valid():
@@ -46,3 +50,25 @@ def settings_page(request):
     return render(request, "console/ai_settings.html",
                   {"form": form, "status": status, "has_key": has_key,
                    "needs_rekey": config.needs_rekey})
+
+
+def _timeout(raw) -> int:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 15
+    return max(MIN_TIMEOUT, min(value, MAX_TIMEOUT))
+
+
+@login_required
+def model_list(request):
+    """拉取模型列表（只读）。返回 {"models": [...]} 或 {"error": "中文说明"}，绝不回显密钥。"""
+    _require_admin(request)
+    if request.method != "POST":
+        return JsonResponse({"error": "请用页面上的按钮获取模型列表"}, status=405)
+    try:
+        models = fetch_models(request.POST.get("base_url", ""), request.POST.get("api_key", ""),
+                              _timeout(request.POST.get("timeout")))
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse({"models": models})

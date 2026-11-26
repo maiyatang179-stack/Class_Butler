@@ -1,5 +1,75 @@
-{% extends "console/base.html" %}{% block content %}<h1>AI 接口设置</h1><div class="card">
-<p>配置 OpenAI 兼容的模型服务。{% if has_key %}已有可用配置密钥。{% endif %}</p>
-{% if needs_rekey %}<p class="errornote">数据库中的 API Key 无法解密（加密密钥缺失或已更换），请管理员重新填写 API Key 后保存。</p>{% endif %}
-{% if status %}<p role="status">{{ status }}</p>{% endif %}<form method="post">{% csrf_token %}{{ form.as_p }}
-<button name="action" value="test">测试模型调用</button><button name="action" value="save">保存配置</button></form></div>{% endblock %}
+{% extends "console/base.html" %}{% block content %}
+<style>
+.ai-settings{max-width:720px}
+.ai-settings .field{margin:0 0 18px}
+.ai-settings label{display:block;font-weight:500;margin:0 0 6px}
+.ai-settings input:not([type=checkbox]),.ai-settings select{width:100%;box-sizing:border-box}
+.ai-settings .helptext{display:block;color:#657269;font-size:13px;margin-top:4px}
+.ai-settings .errorlist{list-style:none;padding:0;margin:4px 0 0;color:#9b342c;font-size:13px}
+.ai-settings .model-row{display:flex;gap:8px;align-items:stretch}
+.ai-settings .model-row input{flex:1;min-width:0}
+.ai-settings .model-row button{white-space:nowrap;flex:none}
+.ai-settings .picker{margin-top:10px}
+.ai-settings .picker label{font-weight:400;color:#2d5f43;font-size:14px}
+.ai-settings .list-error{color:#9b342c;font-size:13px;margin:6px 0 0}
+.ai-settings .check label{display:flex;gap:8px;align-items:center;font-weight:400}
+.ai-settings .form-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
+@media(max-width:700px){.ai-settings .model-row{flex-direction:column}}
+</style>
+<h1>AI 接口设置</h1>
+<div class="card ai-settings">
+<p class="muted">配置 OpenAI 兼容的模型服务。不配置也能用，助手会改用规则识别通知。{% if has_key %}当前已保存 API Key。{% endif %}</p>
+{% if needs_rekey %}<p class="error-box">数据库中的 API Key 无法解密（加密密钥缺失或已更换），请重新填写 API Key 后保存。</p>{% endif %}
+{% if status %}<p role="status" class="assistant-status">{{ status }}</p>{% endif %}
+{% if form.non_field_errors %}<div class="error-box">{% for e in form.non_field_errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+<form method="post" id="ai-form" data-models-url="{% url 'ai-model-list' %}">{% csrf_token %}
+<div class="field"><label for="{{ form.base_url.id_for_label }}">{{ form.base_url.label }}</label>{{ form.base_url }}<span class="helptext">{{ form.base_url.help_text }}</span>{{ form.base_url.errors }}</div>
+<div class="field"><label for="{{ form.api_key.id_for_label }}">{{ form.api_key.label }}</label>{{ form.api_key }}<span class="helptext">{{ form.api_key.help_text }}</span>{{ form.api_key.errors }}</div>
+<div class="field"><label for="{{ form.model.id_for_label }}">{{ form.model.label }}</label>
+<div class="model-row">{{ form.model }}<button type="button" class="btn-light" id="fetch-models" hidden>获取模型列表</button></div>
+<div class="picker" id="model-picker" hidden><label for="model-choices" id="model-count"></label><select id="model-choices"></select></div>
+<p class="list-error" id="model-list-error" role="alert" hidden></p>
+<span class="helptext">{{ form.model.help_text }}</span>{{ form.model.errors }}</div>
+<div class="field"><label for="{{ form.timeout.id_for_label }}">{{ form.timeout.label }}</label>{{ form.timeout }}{{ form.timeout.errors }}</div>
+<div class="field check"><label for="{{ form.structured.id_for_label }}">{{ form.structured }}{{ form.structured.label }}</label>{{ form.structured.errors }}</div>
+<div class="form-actions"><button name="action" value="test" class="btn-light">测试模型调用</button><button name="action" value="save">保存配置</button></div>
+</form></div>
+<script>
+(function(){
+ const form=document.getElementById('ai-form');
+ const btn=document.getElementById('fetch-models');
+ const picker=document.getElementById('model-picker');
+ const choices=document.getElementById('model-choices');
+ const count=document.getElementById('model-count');
+ const errorBox=document.getElementById('model-list-error');
+ const modelInput=form.elements['model'];
+ btn.hidden=false;
+ function showError(text){errorBox.textContent=text;errorBox.hidden=false;}
+ btn.addEventListener('click',async function(){
+  errorBox.hidden=true;picker.hidden=true;
+  btn.disabled=true;btn.textContent='正在获取…';
+  const data=new FormData();
+  data.append('csrfmiddlewaretoken',form.elements['csrfmiddlewaretoken'].value);
+  data.append('base_url',form.elements['base_url'].value);
+  data.append('api_key',form.elements['api_key'].value);
+  data.append('timeout',form.elements['timeout'].value);
+  try{
+   const res=await fetch(form.dataset.modelsUrl,{method:'POST',body:data,credentials:'same-origin'});
+   let body={};
+   try{body=await res.json();}catch(e){body={error:'获取失败，请稍后再试'};}
+   if(!res.ok||!Array.isArray(body.models)){showError(body.error||'获取失败，请稍后再试');return;}
+   choices.replaceChildren();
+   const current=modelInput.value.trim();
+   const placeholder=new Option('请选择模型','');
+   choices.add(placeholder);
+   body.models.forEach(function(name){choices.add(new Option(name,name,false,name===current));});
+   if(!body.models.includes(current)) placeholder.selected=true;
+   count.textContent='找到 '+body.models.length+' 个模型，请选择';
+   picker.hidden=false;
+  }catch(e){showError('网络出错，没能获取模型列表');}
+  finally{btn.disabled=false;btn.textContent='获取模型列表';}
+ });
+ choices.addEventListener('change',function(){if(choices.value) modelInput.value=choices.value;});
+})();
+</script>
+{% endblock %}

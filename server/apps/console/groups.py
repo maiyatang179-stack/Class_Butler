@@ -5,8 +5,8 @@ from django.urls import reverse
 from apps.console.campus import visible_rooms
 from apps.roster import selectors
 from apps.roster.models import Membership, Team, TeamMember, TeamPlan
-from apps.roster.permissions import can_manage_class
-from apps.roster.teams import change_teams
+from apps.roster.permissions import can_manage_class, manages_any_class
+from apps.roster.teams import change_teams, ordered_teams
 
 _FROM_VALUES = ("chat", "classes")
 
@@ -20,7 +20,9 @@ def _from_value(request) -> str:
 def _back_url(user, room, from_value) -> str:
     if from_value == "chat":
         return reverse("class-chat", args=[room.pk])
-    if can_manage_class(user, room):
+    # 与左侧导航“班级”同源：nav_is_student_view = not manages_any_class。
+    # 学委有 ClassRole（能发布催办），导航“班级”指向班级总览，返回也应回总览。
+    if manages_any_class(user):
         return reverse("console-overview")
     return reverse("my-classes")
 
@@ -42,7 +44,7 @@ def group_page(request, class_id):
             return redirect(target)
     plan = selectors.active_class_plan(room)
     members = list(Membership.objects.filter(classroom=room, active=True).select_related("student"))
-    teams = list(Team.objects.filter(plan=plan).order_by("sort", "pk")) if plan else []
+    teams = ordered_teams(Team.objects.filter(plan=plan)) if plan else []
     member_team = {}
     if plan is not None:
         for row in TeamMember.objects.filter(plan=plan).select_related("team"):
@@ -64,7 +66,7 @@ def group_page(request, class_id):
             (row.team.name, row.membership.student.name)
             for row in TeamMember.objects.filter(plan=old).select_related("team", "membership__student")
         ]
-        history.append({"plan": old, "teams": [t.name for t in Team.objects.filter(plan=old).order_by("sort", "pk")], "rows": rows})
+        history.append({"plan": old, "teams": [t.name for t in ordered_teams(Team.objects.filter(plan=old))], "rows": rows})
     return render(request, "console/groups.html", {
         "classroom": room, "plan": plan, "groups": groups, "members": members, "error": error,
         "manager": can_manage_class(request.user, room),

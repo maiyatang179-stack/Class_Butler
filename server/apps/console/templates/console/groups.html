@@ -20,11 +20,15 @@
   <div class="card" id="plan-adjust">
     {% if plan.mode == "fixed" %}
     <h2>调整成员</h2>
+    {% if unassigned %}
     <p class="muted">把还没分组的同学分进小组。</p>
     <form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
     {% for m in members %}{% if not m.current_team_name %}<p><label>{{ m.student.name }}（{{ m.student.student_no }}）
     <select name="student_{{ m.student_id }}"><option value="">暂不分组</option>{% for t in teams %}<option value="{{ t.name }}">{{ t.name }}</option>{% endfor %}</select></label></p>{% endif %}{% endfor %}
     <button name="action" value="assign">保存</button></form>
+    {% else %}
+    <p class="muted">所有同学都已分组。</p>
+    {% endif %}
     <details><summary>调整已分组的同学</summary>
     <form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
     {% for m in members %}<p><label>{{ m.student.name }}（{{ m.student.student_no }}）

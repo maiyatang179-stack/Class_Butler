@@ -6,12 +6,20 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils.http import urlencode
 from django.views.decorators.http import require_POST
 
 from apps.console import selectors
 from apps.console.campus import home
 from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportForm
 from apps.console.models import PushDevice
+from apps.console.navigation import (
+    chat_anchor_url,
+    classes_home,
+    classes_home_label,
+    from_value,
+)
 from apps.roster.csv_import import RosterFormatError, commit_roster, parse_roster_csv
 from apps.roster.models import Membership, Team
 from apps.roster.permissions import can_manage_class, can_remind, is_admin
@@ -19,6 +27,44 @@ from apps.roster.selectors import active_class_plan, team_of
 from apps.workflows import class_actions
 from apps.workflows.followups import RemindError, remind_notice
 from apps.workflows.revise_notice import ReviseError, revise_notice
+
+_NOTICES_LIST_FROM = ("chat", "classes")
+
+
+def _list_from(request) -> str:
+    """通知列表自己的来源（还原给详情页返回时用）。"""
+    value = request.GET.get("list_from", "")
+    return value if value in _NOTICES_LIST_FROM else ""
+
+
+def _detail_back(request, classroom, notice):
+    """通知详情页的返回箭头：按来源决定去向，返回 (back_url, back_label, keep_query)。
+
+    keep_query 是操作表单与重定向要保留的查询串（仅白名单值，安全拼接）。
+    """
+    value = from_value(request)
+    list_from = _list_from(request)
+    notices_url = reverse("console-notices", args=[classroom.pk])
+    if value == "chat":
+        message = getattr(notice, "chatmessage", None)
+        back_url = chat_anchor_url(classroom, message.pk) if message else (
+            reverse("class-chat", args=[classroom.pk]))
+        back_label = "返回群聊"
+    elif value == "tasks":
+        back_url, back_label = reverse("my-tasks"), "返回待办"
+    elif value == "assistant":
+        back_url, back_label = reverse("assistant-chat"), "返回助手"
+    elif value == "notices":
+        back_url = notices_url + f"?from={list_from}" if list_from else notices_url
+        back_label = "返回群通知"
+    else:
+        back_url, back_label = notices_url, "返回群通知"
+    query = {}
+    if value:
+        query["from"] = value
+    if list_from:
+        query["list_from"] = list_from
+    return back_url, back_label, urlencode(query) if query else ""
 
 
 def login_view(request):
@@ -73,6 +119,8 @@ def roster_page(request, class_id):
             "classroom": classroom,
             "memberships": memberships,
             "can_manage": can_manage_class(request.user, classroom),
+            "back_url": classes_home(request.user),
+            "back_label": classes_home_label(request.user),
         },
     )
 
@@ -110,17 +158,28 @@ def roster_import(request, class_id):
     return render(
         request,
         "console/roster_import.html",
-        {"classroom": classroom, "preview": preview, "errors": errors, "committed": committed},
+        {"classroom": classroom, "preview": preview, "errors": errors, "committed": committed,
+         "back_url": reverse("console-roster", args=[classroom.pk]),
+         "back_label": "返回名册"},
     )
 
 
 @login_required
 def notices_list(request, class_id):
     classroom = selectors.get_authorized_class(request.user, class_id)
+    from apps.console.navigation import back_context
+
+    back_url, back_label, _ = back_context(
+        request, classroom,
+        (classes_home(request.user), classes_home_label(request.user)),
+        _NOTICES_LIST_FROM,
+    )
     return render(
         request,
         "console/notices.html",
-        {"classroom": classroom, "rows": selectors.class_notices(classroom)},
+        {"classroom": classroom, "rows": selectors.class_notices(classroom),
+         "back_url": back_url, "back_label": back_label,
+         "list_from": from_value(request, _NOTICES_LIST_FROM)},
     )
 
 
@@ -129,6 +188,7 @@ def notice_detail(request, class_id, code):
     classroom = selectors.get_authorized_class(request.user, class_id)
     notice = selectors.notice_or_404(classroom, code)
     data = selectors.notice_detail_data(notice)
+    back_url, back_label, keep_query = _detail_back(request, classroom, notice)
     return render(
         request,
         "console/notice_detail.html",
@@ -141,8 +201,20 @@ def notice_detail(request, class_id, code):
             "new_member_count": class_actions.missing_recipients(notice).count() if can_manage_class(request.user, classroom) else 0,
             "can_manage": can_manage_class(request.user, classroom),
             "can_remind": can_remind(request.user, classroom),
+            "back_url": back_url,
+            "back_label": back_label,
+            "keep_query": keep_query,
         },
     )
+
+
+def _redirect_detail(request, classroom, notice):
+    """操作后重定向回详情页，保留 from / list_from 来源参数。"""
+    url = reverse("console-notice-detail", kwargs={"class_id": classroom.id, "code": notice.short_code})
+    _, _, keep_query = _detail_back(request, classroom, notice)
+    if keep_query:
+        url += "?" + keep_query
+    return redirect(url)
 
 
 @login_required
@@ -166,7 +238,7 @@ def notice_action(request, class_id, code):
 
     if action == "add_recipients":
         class_actions.send_to_new_members(notice, actor)
-        return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
+        return _redirect_detail(request, classroom, notice)
 
     if action == "revise":
         changes = {}
@@ -188,12 +260,12 @@ def notice_action(request, class_id, code):
             )
         except ReviseError as e:
             return render(request, "console/error.html", {"message": e.message}, status=e.status)
-        return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
+        return _redirect_detail(request, classroom, notice)
 
     if action == "cancel":
         if not class_actions.cancel_notice(notice, actor=actor, actor_user=request.user):
             return render(request, "console/error.html", {"message": "通知已取消或已归档"}, status=409)
-        return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
+        return _redirect_detail(request, classroom, notice)
 
     if action == "remind":
         if notice.status != notice.STATUS_ACTIVE:
@@ -202,11 +274,11 @@ def notice_action(request, class_id, code):
             remind_notice(notice, actor=actor, actor_user=request.user)
         except RemindError as e:
             return render(request, "console/error.html", {"message": e.message}, status=e.status)
-        return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
+        return _redirect_detail(request, classroom, notice)
 
     if action == "close":
         class_actions.close_notice(notice, actor=actor)
-        return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
+        return _redirect_detail(request, classroom, notice)
     raise Http404
 
 
@@ -223,7 +295,7 @@ def manual_mark(request, class_id, code):
     if not class_actions.mark_assignment(notice, form.cleaned_data["assignment_id"],
                                          form.cleaned_data["mark"], request.user.username):
         raise Http404
-    return redirect("console-notice-detail", class_id=classroom.id, code=notice.short_code)
+    return _redirect_detail(request, classroom, notice)
 
 
 def csrf_failure(request, reason=""):

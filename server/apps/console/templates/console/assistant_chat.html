@@ -60,7 +60,7 @@
 
 </div></div>{% endif %}
 {% if draft.status == 'published' and turn.pk == published_turn.pk %}
-<div class="published-link"><a href="{% url 'console-notice-detail' draft.classroom.pk draft.notice.short_code %}">查看通知详情 ›</a></div>{% endif %}
+<div class="published-link"><a href="{% url 'console-notice-detail' draft.classroom.pk draft.notice.short_code %}?from=assistant">查看通知详情 ›</a></div>{% endif %}
 </div></article>
 {% empty %}<p class="empty">还没有对话</p>{% endfor %}
 </div></div>

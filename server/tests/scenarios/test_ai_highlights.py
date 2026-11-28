@@ -119,7 +119,7 @@ def test_highlights_flow_card_feed_dm(client, two_classes, frozen, notice_model,
     assert draft.slots["location"] == "J5-104报告厅", "报名模板没有地点字段，AI 识别的地点也要保留"
     card = draft.turns.filter(kind="card").last().text
     assert "地点：J5-104报告厅" in card
-    assert "要点（摘自原文，修改上面的字段不会改这里）：\n· 活动时间：12月2日（周三）15:00-16:30\n· 招募人数：30人" in card
+    assert "要点（摘自原文）：\n· 活动时间：12月2日（周三）15:00-16:30\n· 招募人数：30人" in card
 
     _post(client, action="confirm")
     revision = NoticeRevision.objects.get(notice__classroom=two_classes.class_a)

@@ -1671,7 +1671,7 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
         if slots.get(key):
             lines.append(f"{label}：{slots[key]}")
     if slots.get("highlights"):
-        lines.append("要点（摘自原文，修改上面的字段不会改这里）：")
+        lines.append("要点（摘自原文）：")
         lines.extend(f"· {point}" for point in slots["highlights"])
     remind = slots.get("remind_before")
     if remind is not None and int(remind) and due is not None:

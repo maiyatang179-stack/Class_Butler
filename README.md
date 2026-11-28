@@ -39,3 +39,6 @@ python manage.py run_web_reminders
 ## AI 配置
 
 AI 用来从一句话里识别标题、截止时间等字段，还可以把一句话里的多件事拆开逐件确认。在 `server/.env` 配置 `MODEL_BASE_URL`、`MODEL_NAME`、`MODEL_API_KEY` 和 `MODEL_KEY_ENCRYPTION_KEY` 即可启用。**没有配置 AI 也能用**：所有功能会退回规则解析，只影响一句话里多事项的自动拆分。
+## 界面主题
+
+网站默认使用「光与秩序」界面：所有页面在原样式之上叠加液态玻璃风格，由 `server/apps/console/ui_assets/` 下的 5 个资源文件（liquid-glass.css、studio-controls.css、studio-controls.js、liquid-glass.js、stable-actions.js）驱动，经 `/ui/<文件名>` 白名单视图分发，无需登录即可加载。更新这些文件时，要把 `chat_shell.html` 和 `login_base.html` 里资源地址的 `?v=` 版本号加 1，让浏览器刷新缓存。

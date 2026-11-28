@@ -3,13 +3,28 @@
 <p class="muted">{{ assignment.classroom.name }} · {{ assignment.notice.short_code }}</p>
 <p>{{ plan.title }}{% if plan.team_size %} · 每组 {{ plan.team_size }} 人{% endif %}{% if plan.join_deadline %} · {{ plan.join_deadline|date:"m月d日 H:i" }} 前选好{% endif %}</p>
 {% if error %}<p class="error-box" role="alert">{{ error }}</p>{% endif %}
+{% if message %}<p class="assistant-status" role="status">已加入{{ message }}（{{ my_team_count }}{% if plan.team_size %}/{{ plan.team_size }}{% endif %} 人）</p>{% endif %}
+
+<div class="card">
+  <h2>我的小组</h2>
+  {% if my_team %}
+  <p><b>{{ my_team.name }}</b> · {{ my_team_count }}{% if plan.team_size %}/{{ plan.team_size }}{% endif %} 人</p>
+  <p class="muted">{% for name in my_team_members %}{{ name }}　{% endfor %}</p>
+  {% else %}
+  <p>请选择一个小组</p>
+  {% endif %}
+</div>
+
+<h2>各组情况</h2>
 <div class="grid">
 {% for t in teams %}
 <article class="card"><h3>{{ t.name }} · {{ t.count }}{% if plan.team_size %}/{{ plan.team_size }}{% endif %} 人</h3>
 {% for name in t.members %}<p>{{ name }}</p>{% empty %}<p>暂无成员</p>{% endfor %}
-{% if not t.full %}<form method="post">{% csrf_token %}
+{% if my_team and t.name == my_team.name %}<span class="tag tag-ok">我在这组</span>
+{% elif t.full %}<span class="tag tag-warn">已满</span>
+{% else %}<form method="post">{% csrf_token %}
 <input type="hidden" name="team_name" value="{{ t.name }}">
-<button class="btn" type="submit">加入</button></form>{% else %}<span class="tag tag-warn">已满</span>{% endif %}</article>
+<button class="btn" type="submit">{% if my_team %}换到这组{% else %}加入{% endif %}</button></form>{% endif %}</article>
 {% endfor %}
 </div>
 </div></section>

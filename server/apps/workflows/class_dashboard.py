@@ -50,14 +50,14 @@ def assignment_team_info(assignment, now=None) -> dict | None:
     if membership is None:
         return None
     team = team_of(membership, plan)
-    info = {"plan": plan, "team": team, "team_count": 0, "can_join": False}
+    info = {"plan": plan, "team": team, "team_count": 0,
+            "can_join": False, "has_team": team is not None}
     if team is not None:
         info["team_count"] = TeamMember.objects.filter(team=team).count()
-    else:
-        info["can_join"] = (
-            plan.scope == "notice" and plan.mode == "self"
-            and (plan.join_deadline is None or now < plan.join_deadline)
-        )
+    info["can_join"] = (
+        plan.scope == "notice" and plan.mode == "self"
+        and (plan.join_deadline is None or now < plan.join_deadline)
+    )
     return info
 
 
@@ -113,14 +113,14 @@ def assignment_team_infos(assignments, now=None) -> dict:
             infos[assignment.pk] = None
             continue
         team = member_team.get((plan.pk, membership.pk))
-        info = {"plan": plan, "team": team, "team_count": 0, "can_join": False}
+        info = {"plan": plan, "team": team, "team_count": 0,
+                "can_join": False, "has_team": team is not None}
         if team is not None:
             info["team_count"] = counts.get(team.pk, 0)
-        else:
-            info["can_join"] = (
-                plan.scope == "notice" and plan.mode == "self"
-                and (plan.join_deadline is None or now < plan.join_deadline)
-            )
+        info["can_join"] = (
+            plan.scope == "notice" and plan.mode == "self"
+            and (plan.join_deadline is None or now < plan.join_deadline)
+        )
         infos[assignment.pk] = info
     return infos
 
@@ -140,6 +140,38 @@ def temp_teams_overview(plan) -> list:
             "full": plan.team_size is not None and count >= plan.team_size,
         })
     return teams
+
+
+def task_team_context(assignment, now=None) -> dict | None:
+    """本次组队页数据（第 12 批）：我的小组、组员、各组名单、是否截止。
+
+    通知没有关联组队方案时返回 None；已分组学生也能拿到 my_team，
+    页面据此展示“我在这组”并提供换组。
+    """
+    plan = assignment.notice.team_plan
+    if plan is None:
+        return None
+    now = now or timezone.now()
+    closed = not plan.active or (
+        plan.join_deadline is not None and plan.join_deadline <= now
+    )
+    membership = Membership.objects.filter(
+        classroom_id=assignment.classroom_id, student_id=assignment.student_id
+    ).first()
+    my_team = team_of(membership, plan) if membership is not None else None
+    teams = temp_teams_overview(plan)
+    my_team_members = []
+    my_team_count = 0
+    if my_team is not None:
+        row = next((t for t in teams if t["name"] == my_team.name), None)
+        my_team_members = row["members"] if row else []
+        my_team_count = row["count"] if row else 0
+    return {
+        "plan": plan, "closed": closed, "my_team": my_team,
+        "my_team_members": my_team_members, "my_team_count": my_team_count,
+        "teams": teams,
+        "can_join": not closed and plan.scope == "notice" and plan.mode == "self",
+    }
 
 
 def team_deadline_notices_for(user):

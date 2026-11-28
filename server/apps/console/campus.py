@@ -19,12 +19,11 @@ from apps.roster.permissions import managed_class_ids, manages_any_class
 from apps.roster.selectors import active_class_plan, team_of
 from apps.roster.teams import join_temp_team, random_fill
 from apps.workflows.class_dashboard import (
-    assignment_team_info,
     assignment_team_infos,
     overdue_notices_for,
+    task_team_context,
     team_deadline_notices_for,
     team_fill_target_or_404,
-    temp_teams_overview,
 )
 from apps.workflows.direct_messages import publish_by_text
 from apps.workflows.notice_templates import done_label, done_state, time_label
@@ -142,30 +141,35 @@ def receipt(request, pk):
 
 @login_required
 def task_team(request, pk):
-    """6B REQ-F-02：学生在待办里选临时组队的小组；仅这条待办的本人可访问。"""
+    """6B REQ-F-02 + 第 12 批：学生查看/选择/更换临时组队小组；仅本人可访问。"""
     assignment = personal(request.user).filter(pk=pk).select_related(
         "notice", "notice__team_plan", "classroom"
     ).first()
     if assignment is None:
         raise Http404
-    plan = assignment.notice.team_plan
-    if plan is not None and (not plan.active or (plan.join_deadline and plan.join_deadline <= timezone.now())):
-        return render(request, "console/task_team_closed.html", {"assignment": assignment})
-    info = assignment_team_info(assignment)
-    if info is None or not info["can_join"]:
+    context = task_team_context(assignment)
+    if context is None:
         raise Http404
-    plan = info["plan"]
+    plan = context["plan"]
+    if context["closed"]:
+        return render(request, "console/task_team_closed.html",
+                      {"assignment": assignment, **context})
+    if not context["can_join"]:
+        raise Http404
     error = ""
+    message = ""
     if request.method == "POST":
         try:
             join_temp_team(request.user, plan, request.POST.get("team_name", ""))
         except ValueError as exc:
             error = str(exc)
         else:
-            return redirect("my-tasks")
+            message = request.POST.get("team_name", "")
+    if request.method == "POST" or message:
+        context = task_team_context(assignment)
+        context["message"] = message
     return render(request, "console/task_team.html",
-                  {"assignment": assignment, "plan": plan,
-                   "teams": temp_teams_overview(plan), "error": error})
+                  {"assignment": assignment, "error": error, **context})
 
 
 @login_required

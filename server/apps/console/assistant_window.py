@@ -20,6 +20,7 @@ from apps.workflows.assistant_flow import (
     can_change_audience,
     can_change_on_behalf,
     can_change_team_setup,
+    choice_target,
     choose_class,
     choose_template,
     confirm,
@@ -117,7 +118,7 @@ def _dispatch(request, action, ai_items=None):
     elif action == "text":
         handle_text(start_or_resume(user), request.POST.get("text", "").strip(), ai_items=ai_items)
     elif action == "choice":
-        answer_choice(start_or_resume(user), request.POST.get("value", ""))
+        answer_choice(choice_target(user), request.POST.get("value", ""))
     elif action == "confirm":
         draft = AssistantDraft.objects.filter(user=user).order_by("-pk").first()
         if draft is None:

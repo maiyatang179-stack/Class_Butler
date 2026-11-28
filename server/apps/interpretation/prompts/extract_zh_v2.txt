@@ -29,7 +29,7 @@
 
 ## 相对时间解释规则
 
-- 以 sent_at 和 timezone 为基准解释"明天下午六点""周四18点"这类相对时间。
+- 以 sent_at 和 timezone 为基准解释"明天下午六点""周四18点"这类相对时间。sent_at 已是 timezone 下的本地时间，weekday 是 sent_at 当天星期几；“今天”就是 sent_at 的日期。
 - “周五前”采用最近未来周五23:59。“尽快”“稍后”而无日期时才返回 unknown。
 - 输出的 due_at 必须晚于 sent_at。
 

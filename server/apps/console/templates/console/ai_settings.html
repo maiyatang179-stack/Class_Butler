@@ -26,7 +26,7 @@
 <div class="field"><label for="{{ form.base_url.id_for_label }}">{{ form.base_url.label }}</label>{{ form.base_url }}<span class="helptext">{{ form.base_url.help_text }}</span>{{ form.base_url.errors }}</div>
 <div class="field"><label for="{{ form.api_key.id_for_label }}">{{ form.api_key.label }}</label>{{ form.api_key }}<span class="helptext">{{ form.api_key.help_text }}</span>{{ form.api_key.errors }}</div>
 <div class="field"><label for="{{ form.model.id_for_label }}">{{ form.model.label }}</label>
-<div class="model-row">{{ form.model }}<button type="button" class="btn-light" id="fetch-models" hidden>获取模型列表</button></div>
+<div class="model-row">{{ form.model }}<button type="button" class="btn-light" id="fetch-models">获取模型列表</button></div>
 <div class="picker" id="model-picker" hidden><label for="model-choices" id="model-count"></label><select id="model-choices"></select></div>
 <p class="list-error" id="model-list-error" role="alert" hidden></p>
 <span class="helptext">{{ form.model.help_text }}</span>{{ form.model.errors }}</div>

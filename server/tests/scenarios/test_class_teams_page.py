@@ -122,13 +122,13 @@ def test_student_views_and_joins(two_classes, client, django_user_model):
     client.force_login(user)
     body = client.get(url).content.decode()
     assert "我的小组" in body
-    assert "暂未分组" in body or "尚未分组" in body
+    assert "请选择你的小组" in body, "自选模式未分组应显示选组指引"
     assert "加入" in body, "自选模式应有加入按钮"
 
     client.post(url, {"action": "join", "plan_id": plan.pk, "group_name": "第二组"})
     assert TeamMember.objects.get(plan=plan, membership=membership).team.name == "第二组"
     body = client.get(url).content.decode()
-    assert "我的小组 · 第二组" in body
+    assert "第二组" in body and "我的小组" in body, "加入后我的小组卡应显示组名"
 
 
 def test_student_fixed_cannot_join(two_classes, client, django_user_model):

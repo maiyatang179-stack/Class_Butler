@@ -1,23 +1,96 @@
 {% extends "console/base.html" %}{% block title %}{{ classroom.name }} · 班级小组 - 班务助手{% endblock %}{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="返回">‹</a><h2>班级小组</h2><span class="section-meta">{{ classroom.name }}</span>{% endblock %}{% block content %}
 {% if error %}<p class="error-box" role="alert">{{ error }}</p>{% endif %}
-{% if plan %}<div class="card"><h2>{{ plan.title }}</h2><p>{{ plan.get_mode_display }} · 当前方案只作用于之后发布的通知。</p>
-{% if own %}<p>我的小组 · {% if own_team %}{{ own_team.name }}{% else %}尚未分组{% endif %}</p>{% endif %}
-{% if plan.mode == "self" and own %}<form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
-<label>选择小组 <select name="group_name">{% for t in teams %}<option {% if own_team and t.pk == own_team.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label>
-<button name="action" value="join">加入 / 更换小组</button></form>{% endif %}</div>
-<div class="grid">{% for g in groups %}<article class="card"><h3>{{ g.name }} · {{ g.members|length }} 人</h3>
-{% for m in g.members %}<p>{{ m.student.name }}</p>{% empty %}<p>暂无成员</p>{% endfor %}</article>{% endfor %}</div>
-{% if unassigned %}<div class="card"><h3>还没分组 · {{ unassigned|length }} 人</h3>{% for m in unassigned %}<span>{{ m.student.name }}　</span>{% endfor %}</div>{% endif %}
-{% if manager %}<div class="card"><h2>指定成员</h2><form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
-{% for m in members %}<p><label>{{ m.student.name }}（{{ m.student.student_no }}）
-<select name="student_{{ m.student_id }}"><option value="">暂不分组</option>{% for t in teams %}<option value="{{ t.name }}" {% if t.name == m.current_team_name %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label></p>{% endfor %}
-<button name="action" value="assign">保存成员分配</button></form></div>
-<div class="card"><form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
-<p>结束后可发起新的方案，已发布通知继续按发布时的名单跟进。</p><button name="action" value="close" onclick="return confirm('确定结束这个方案吗？')">结束这个方案</button></form></div>{% endif %}
-{% else %}<div class="card">{% if manager %}<h2>新建班级小组</h2><form method="post">{% csrf_token %}
-<p><label>方案名称 <input name="title" required maxlength="100"></label></p>
-<p><label>分组方式 <select name="mode"><option value="self">学生自选</option><option value="fixed">老师指定</option></select></label></p>
-<p><label>小组名称，每行一个<br><textarea name="names" rows="5" required placeholder="第一组&#10;第二组"></textarea></label></p>
-<button name="action" value="create">新建方案</button></form>{% else %}<p>老师还没有建立班级小组。</p>{% endif %}</div>{% endif %}
-{% if history %}<h2>已结束的方案</h2>{% for h in history %}<div class="card"><h3>{{ h.plan.title }}</h3><details><summary>查看当时的成员名单</summary>{% for team_name, student_name in h.rows %}<p>{{ team_name }} · {{ student_name }}</p>{% endfor %}</details><p>{{ h.teams|join:"、" }} · {{ h.plan.closed_at|date:"m月d日 H:i" }}结束</p></div>{% endfor %}{% endif %}
+
+{% if plan %}
+  {% if manager %}
+  {# ① 概况 #}
+  <div class="card" id="plan-overview">
+    <h2>概况</h2>
+    <p>方案名称：{{ plan.title }}　分组方式：{{ plan.get_mode_display }}</p>
+    <p>已分组 {{ assigned_count }} / 共 {{ members|length }} 人{% if unassigned %}　<a href="#plan-adjust">还有 {{ unassigned|length }} 人没分组</a>{% endif %}</p>
+    <p class="muted">只影响之后发布的通知，已发布的按当时名单跟进。</p>
+  </div>
+  {# ② 小组名单 #}
+  <h2>小组名单</h2>
+  <div class="grid">{% for g in groups %}<article class="card"><h3>{{ g.name }} · {{ g.members|length }} 人</h3>
+  {% for m in g.members %}<p>{{ m.student.name }}</p>{% empty %}<p>暂无成员</p>{% endfor %}</article>{% endfor %}</div>
+  {% if unassigned %}<div class="card"><h3>还没分组 · {{ unassigned|length }} 人</h3>{% for m in unassigned %}<span>{{ m.student.name }}　</span>{% endfor %}</div>{% endif %}
+
+  {# ③ 调整成员 #}
+  <div class="card" id="plan-adjust">
+    {% if plan.mode == "fixed" %}
+    <h2>调整成员</h2>
+    <p class="muted">把还没分组的同学分进小组。</p>
+    <form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
+    {% for m in members %}{% if not m.current_team_name %}<p><label>{{ m.student.name }}（{{ m.student.student_no }}）
+    <select name="student_{{ m.student_id }}"><option value="">暂不分组</option>{% for t in teams %}<option value="{{ t.name }}">{{ t.name }}</option>{% endfor %}</select></label></p>{% endif %}{% endfor %}
+    <button name="action" value="assign">保存</button></form>
+    <details><summary>调整已分组的同学</summary>
+    <form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
+    {% for m in members %}<p><label>{{ m.student.name }}（{{ m.student.student_no }}）
+    <select name="student_{{ m.student_id }}"><option value="">暂不分组</option>{% for t in teams %}<option value="{{ t.name }}" {% if t.name == m.current_team_name %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label></p>{% endfor %}
+    <button name="action" value="assign">保存</button></form></details>
+    {% else %}
+    <details><summary>手动调整（一般不需要）</summary>
+    <p class="muted">学生自选模式下一般不用手动调整；需要时在这里给每位同学指定小组。</p>
+    <form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
+    {% for m in members %}<p><label>{{ m.student.name }}（{{ m.student.student_no }}）
+    <select name="student_{{ m.student_id }}"><option value="">暂不分组</option>{% for t in teams %}<option value="{{ t.name }}" {% if t.name == m.current_team_name %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label></p>{% endfor %}
+    <button name="action" value="assign">保存</button></form></details>
+    {% endif %}
+  </div>
+
+  {# ④ 结束方案 #}
+  <div class="card"><h2>结束方案</h2>
+  <form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
+  <p class="muted">结束后当前方案停用，已发布通知继续按发布时的名单跟进，之后可以发起新方案。</p>
+  <button class="btn-danger" name="action" value="close" onclick="return confirm('确定结束这个方案吗？结束后需新建方案才能重新分组。')">结束这个方案</button></form></div>
+
+
+  {% else %}
+  {# 学生视角 #}
+  <div class="card">
+    <h2>我的小组</h2>
+    {% if own_team %}
+    <p><b>{{ own_team.name }}</b> · {{ own_team_members|length }} 人</p>
+    <p class="muted">{% for name in own_team_members %}{{ name }}　{% endfor %}</p>
+    {% if plan.mode == "self" %}<form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
+    <p><label>更换小组 <select name="group_name">{% for t in teams %}<option {% if own_team and t.pk == own_team.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label>
+    <button name="action" value="join">更换小组</button></p></form>{% endif %}
+    {% else %}
+      {% if plan.mode == "self" %}
+      <p>请选择你的小组：</p>
+      <form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
+      <p><label>选择小组 <select name="group_name">{% for t in teams %}<option>{{ t.name }}</option>{% endfor %}</select></label>
+      <button name="action" value="join">加入</button></p></form>
+      {% else %}
+      <p class="muted">等待老师分配，分好后会在这里显示。</p>
+      {% endif %}
+    {% endif %}
+  </div>
+  <h2>小组名单</h2>
+  <div class="grid">{% for g in groups %}<article class="card"><h3>{{ g.name }} · {{ g.members|length }} 人</h3>
+  {% for m in g.members %}<p>{{ m.student.name }}</p>{% empty %}<p>暂无成员</p>{% endfor %}</article>{% endfor %}</div>
+  {% if unassigned %}<div class="card"><h3>还没分组 · {{ unassigned|length }} 人</h3>{% for m in unassigned %}<span>{{ m.student.name }}　</span>{% endfor %}</div>{% endif %}
+  {% endif %}
+
+{% else %}
+  {# 无方案 #}
+  {% if manager %}
+  <div class="card"><h2>新建班级小组</h2>
+  <p class="muted">三步：① 起名字（如“课堂小组”）→ ② 选方式（学生自选或老师指定）→ ③ 写小组名称。</p>
+  <form method="post">{% csrf_token %}
+  <p><label>方案名称 <input name="title" required maxlength="100" placeholder="如：课堂小组"></label></p>
+  <p><label>分组方式 <select name="mode"><option value="self">学生自选</option><option value="fixed">老师指定</option></select></label></p>
+  <p><label>小组名称，每行一个<br><textarea name="names" rows="5" required placeholder="第一组&#10;第二组"></textarea></label></p>
+  <button name="action" value="create">新建方案</button></form></div>
+  {% else %}
+  <div class="card"><h2>班级小组</h2><p>老师还没有建立班级小组。</p></div>
+  {% endif %}
+{% endif %}
+{% if manager and history %}
+<details><summary>已结束的方案（{{ history|length }} 个）</summary>
+{% for h in history %}<div class="card"><h3>{{ h.plan.title }}</h3><details><summary>查看当时的成员名单</summary>{% for team_name, student_name in h.rows %}<p>{{ team_name }} · {{ student_name }}</p>{% endfor %}</details><p>{{ h.teams|join:"、" }} · {{ h.plan.closed_at|date:"m月d日 H:i" }}结束</p></div>{% endfor %}
+</details>
+{% endif %}
 {% endblock %}

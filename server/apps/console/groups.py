@@ -55,6 +55,9 @@ def group_page(request, class_id):
     for m in members:
         team = member_team.get(m.pk)
         m.current_team_name = team.name if team is not None else ""
+    own_team_members = []
+    if own is not None and own.pk in member_team:
+        own_team_members = [m.student.name for m in members if member_team.get(m.pk) == member_team[own.pk]]
     history = []
     for old in TeamPlan.objects.filter(classroom=room, active=False).order_by("-created_at")[:10]:
         rows = [
@@ -67,6 +70,8 @@ def group_page(request, class_id):
         "manager": can_manage_class(request.user, room),
         "own": own,
         "own_team": member_team.get(own.pk) if own else None,
+        "own_team_members": own_team_members,
+        "assigned_count": len(members) - len([m for m in members if m.pk not in member_team]),
         "teams": teams,
         "unassigned": [m for m in members if m.pk not in member_team],
         "history": history,

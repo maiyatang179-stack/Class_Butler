@@ -1,0 +1,7 @@
+{% comment %}第 15 批：通知的补充信息一行一项，长通知原文折叠在“查看全文”里（保留分段）。
+参数：details（NoticeRevision.details），fields（可选，传 "no" 时只显示全文）。{% endcomment %}
+{% if fields != "no" %}{% if details.location %}<p class="nf">地点：{{ details.location }}</p>{% endif %}
+{% if details.materials %}<p class="nf">需带：{{ details.materials }}</p>{% endif %}
+{% if details.link %}<p class="nf">链接：{{ details.link|urlize }}</p>{% endif %}
+{% if details.submit_method %}<p class="nf">提交方式：{{ details.submit_method }}</p>{% endif %}{% endif %}
+{% if details.body %}<details class="notice-full"><summary>查看全文</summary><div class="notice-body">{{ details.body|urlize }}</div></details>{% endif %}

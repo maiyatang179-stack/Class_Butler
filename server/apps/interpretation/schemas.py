@@ -20,6 +20,10 @@ class PublishItem(BaseModel):
     submission_method: str | None = None
     location: str | None = None
     evidence: str
+    # 第 15 批：模型建议的通知类型与补充信息，均可省略；类型由 workflows 按模板表校验
+    template: str | None = None
+    materials: str | None = None
+    link: str | None = None
 
 
 class ReviseChanges(BaseModel):
@@ -39,21 +43,26 @@ class ExtractRequest(BaseModel):
     sent_at: datetime
     timezone: str
     known_groups: list[str] = Field(default_factory=list)
+    # 第 15 批：本班最近通知的概况（编号、事项、时间、完成人数），只含统计数字，不含学生姓名
+    recent_notices: list[dict] = Field(default_factory=list)
 
 
 class ExtractResult(BaseModel):
     _verified_model: str = PrivateAttr(default="")
     model_config = ConfigDict(extra="forbid")
 
-    intent: Literal["publish", "revise", "cancel", "query", "unknown"]
+    intent: Literal["publish", "revise", "cancel", "query", "unknown", "chat"]
     items: list[PublishItem] = Field(default_factory=list)
     target_hint: str | None = None
     changes: ReviseChanges | None = None
     filter_hint: str | None = None
     questions: list[str] = Field(default_factory=list)
+    reply: str | None = Field(default=None, max_length=1200)
 
     @model_validator(mode="after")
     def _check_shape(self):
+        if self.intent == "chat" and not (self.reply or "").strip():
+            raise ValueError("chat 意图必须包含回复")
         if self.intent == "publish" and not self.items:
             raise ValueError("publish 意图必须至少包含一个事项")
         if self.intent == "revise" and (not self.target_hint or self.changes is None):
@@ -91,3 +100,37 @@ def degraded_result(reason: str) -> ExtractResult:
         intent="unknown",
         questions=[f"通知解析未能完成（{reason}），请补充事项、对象和时间，或由班委在网站手工创建。"],
     )
+
+
+class DraftEdits(BaseModel):
+    """对话中老师要求修改草稿的字段；未提到的字段保持 None。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, max_length=60)
+    due_at: datetime | None = None
+    remind_before_minutes: int | None = Field(default=None, ge=0, le=1440)
+    location: str | None = None
+    materials: str | None = None
+    link: str | None = None
+    submission_method: str | None = None
+
+
+class ChatRequest(BaseModel):
+    """班务对话输入：老师这句话、当前草稿卡片、最近几轮对话与本班通知概况。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    sent_at: datetime
+    timezone: str
+    draft_card: str = ""
+    history: list[dict] = Field(default_factory=list)
+    recent_notices: list[dict] = Field(default_factory=list)
+
+
+class ChatResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reply: str = Field(min_length=1, max_length=1200)
+    edits: DraftEdits | None = None

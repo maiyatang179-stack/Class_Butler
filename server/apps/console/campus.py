@@ -206,6 +206,12 @@ def assistant_inbox(request):
             if message.assignment_id:
                 message.assignment.done_label = done_label(message.notice.template)
         message.plain_text = _DM_PREFIX_RE.sub("", message.text, count=1)
+    # 第 15 批：新通知私信下方折叠显示长通知原文
+    revisions = current_revisions([m.notice_id for m in feed if m.notice_id and m.kind == "new"])
+    for message in feed:
+        revision = revisions.get(message.notice_id) if message.kind == "new" else None
+        message.body_details = revision.details if revision is not None else {}
+        message.body = message.body_details.get("body", "")
     return render(request, "console/assistant_inbox.html", {"feed": feed, "page": page})
 
 

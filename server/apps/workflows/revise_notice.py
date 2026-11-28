@@ -59,6 +59,8 @@ def revise_notice(
             remind_at=new_remind_at,
             revision_reason=changes.get("reason", ""),
             audience_snapshot=latest.audience_snapshot,
+            audience_label=latest.audience_label,
+            details=latest.details,
             team_plan=latest.team_plan,
         )
         notice.current_revision = new_revision_no

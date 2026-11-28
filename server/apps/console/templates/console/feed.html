@@ -7,10 +7,7 @@
 <div class="bubble">{{ m.text }}</div>
 {% if m.notice_id %}<section class="notice-card"><small>群通知 · {{ m.notice.get_status_display }}</small><h3>{{ m.revision.title }}</h3><p>{{ m.time_label|default:"截止" }} {{ m.revision.due_at|date:"m月d日 H:i" }}</p>
 {% if m.publish_by %}<p class="muted">{{ m.publish_by }}</p>{% endif %}
-{% if m.revision.details.location %}<p>地点：{{ m.revision.details.location }}</p>{% endif %}
-{% if m.revision.details.materials %}<p>需带：{{ m.revision.details.materials }}</p>{% endif %}
-{% if m.revision.details.link %}<p>链接：{{ m.revision.details.link }}</p>{% endif %}
-{% if m.revision.details.submit_method %}<p>提交方式：{{ m.revision.details.submit_method }}</p>{% endif %}
+{% include "console/notice_extra.html" with details=m.revision.details %}
 {% if manager %}<a href="{% url 'console-notice-detail' classroom.id m.notice.short_code %}?from=chat">查看完成情况 ›</a>{% endif %}
 {% if m.task and m.notice.status == "active" %}{% if m.task.done_at %}<small>{{ m.done_state }}</small>{% else %}{% include "console/receipt.html" with task=m.task %}{% endif %}{% endif %}
 </section>{% endif %}{% if m.assistant_reply %}<p class="assistant-status">班务助手 · {{ m.assistant_reply }}</p>{% endif %}</div></article>

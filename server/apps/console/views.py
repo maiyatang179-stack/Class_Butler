@@ -26,6 +26,7 @@ from apps.roster.permissions import can_manage_class, can_remind, is_admin
 from apps.roster.selectors import active_class_plan, team_of
 from apps.workflows import class_actions
 from apps.workflows.followups import RemindError, remind_notice
+from apps.workflows.notice_templates import time_label
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
 _NOTICES_LIST_FROM = ("chat", "classes")
@@ -198,6 +199,8 @@ def notice_detail(request, class_id, code):
             "revisions": data["revisions"],
             "assignments": data["assignments"],
             "counts": data["counts"],
+            "current": data["current"],
+            "current_time_label": time_label(notice.template),
             "new_member_count": class_actions.missing_recipients(notice).count() if can_manage_class(request.user, classroom) else 0,
             "can_manage": can_manage_class(request.user, classroom),
             "can_remind": can_remind(request.user, classroom),

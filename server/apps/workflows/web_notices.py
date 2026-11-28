@@ -5,7 +5,7 @@
 第 5B 批新增学委代发的老师提醒查询与"知道了"写入（入口层只调用）。
 """
 
-from django.db.models import F, OuterRef, Subquery
+from django.db.models import F, JSONField, OuterRef, Subquery
 from django.utils import timezone
 
 from apps.notices.models import Assignment, Notice, NoticeRevision
@@ -20,7 +20,8 @@ def personal(user):
 def with_revision(rows):
     rev = NoticeRevision.objects.filter(notice_id=OuterRef("notice_id"), revision=OuterRef("notice__current_revision"))
     return rows.annotate(title=Subquery(rev.values("title")[:1]), due=Subquery(rev.values("due_at")[:1]),
-                         reminder=Subquery(rev.values("remind_at")[:1]))
+                         reminder=Subquery(rev.values("remind_at")[:1]),
+                         details=Subquery(rev.values("details")[:1], output_field=JSONField()))
 
 
 def current_revisions(notice_ids):

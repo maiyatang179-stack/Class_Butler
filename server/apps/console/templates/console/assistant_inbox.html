@@ -7,6 +7,7 @@
 <article class="dm-card">
 <small class="dm-head">{{ m.classroom.name }} · {{ m.notice.short_code|default:"—" }}</small>
 <p class="dm-text">{{ m.plain_text }}</p>
+{% if m.kind == "new" and m.body %}{% include "console/notice_extra.html" with details=m.body_details fields="no" %}{% endif %}
 <div class="dm-foot">
 <time>{{ m.created_at|date:"m月d日 H:i" }}</time>
 {% if m.kind == "cancel" or m.notice and m.notice.status == "cancelled" %}<span class="tag tag-bad">已取消</span>

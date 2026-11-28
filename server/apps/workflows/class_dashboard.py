@@ -247,12 +247,14 @@ def notice_or_404(classroom, code: str) -> Notice:
 def notice_detail_data(notice) -> dict:
     revisions = list(
         notice.noticerevision_set.order_by("revision").values(
-            "revision", "title", "due_at", "remind_at", "revision_reason", "created_at"
+            "revision", "title", "due_at", "remind_at", "revision_reason", "created_at", "details"
         )
     )
+    current = next((r for r in revisions if r["revision"] == notice.current_revision), None)
 
     assignments = [
         {"assignment": a, "status": assignment_status(a)}
         for a in notice.assignment_set.select_related("student").order_by("student__student_no")
     ]
-    return {"revisions": revisions, "assignments": assignments, "counts": progress_counts(notice)}
+    return {"revisions": revisions, "assignments": assignments, "counts": progress_counts(notice),
+            "current": current}

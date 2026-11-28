@@ -39,6 +39,12 @@
 </div>
 {% endif %}
 
+{% if current %}<div class="card notice-content">
+  <h3>{{ current.title }}</h3>
+  {% if current.due_at %}<p class="nf">{{ current_time_label }}：{{ current.due_at|date:"m月d日 H:i" }}</p>{% endif %}
+  {% include "console/notice_extra.html" with details=current.details %}
+</div>{% endif %}
+
 <div class="card">
   <h3>版本历史</h3>
   <table>

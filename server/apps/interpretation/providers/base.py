@@ -2,13 +2,17 @@
 
 from abc import ABC, abstractmethod
 
-from apps.interpretation.schemas import ExtractRequest, ExtractResult
+from apps.interpretation.schemas import ChatRequest, ChatResult, ExtractRequest, ExtractResult
 
 
 class ModelProvider(ABC):
     @abstractmethod
     def extract(self, request: ExtractRequest) -> ExtractResult:
         """结构化提取：超时、格式异常、证据不符由实现方统一降级为草稿。"""
+
+    def chat(self, request: ChatRequest) -> ChatResult | None:
+        """班务对话（第 15 批）：默认不支持，返回 None，由调用方退回固定提示。"""
+        return None
 
 
 class DeterministicFallbackProvider(ModelProvider):

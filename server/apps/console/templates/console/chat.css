@@ -59,7 +59,7 @@ body{font-size:16px;background:#f4f4f4}
 .assistant-pane #history{padding:15px clamp(14px,2.6vw,52px)}
 .dm-card{background:#fff;border:1px solid #dde3de;border-radius:8px;padding:14px 16px;margin:0 0 14px;max-width:min(100%,560px);overflow-wrap:anywhere}
 .dm-card .dm-head{display:block;color:#657269;font-size:13px;margin:0 0 6px}
-.dm-card .dm-text{margin:0 0 10px}
+.dm-card .dm-text{margin:0 0 10px;white-space:pre-line}
 .dm-card .dm-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .dm-foot time{color:#657269;font-size:12px}
 .dm-foot .tag-ok{color:#166c43;font-size:13px}
@@ -108,3 +108,10 @@ body{font-size:16px;background:#f4f4f4}
   .thinking-form{flex-basis:100%;order:8}
   .ai-hint{order:9;white-space:normal}
  }
+
+/* 第 15 批：通知补充信息一行一项；长通知原文折叠，展开后保留分段 */
+.nf{margin:0 0 4px;font-size:13px;color:#4f5a53;overflow-wrap:anywhere}
+.notice-full{margin:6px 0 8px;font-size:13px}
+.notice-full summary{cursor:pointer;color:#377459}
+.notice-body{white-space:pre-line;overflow-wrap:anywhere;line-height:1.65;color:#38423c;background:#f6f8f6;border-radius:6px;padding:10px 12px;margin-top:6px;max-height:60vh;overflow-y:auto}
+.notice-card h3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

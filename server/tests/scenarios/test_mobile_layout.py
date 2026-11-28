@@ -78,8 +78,14 @@ def _login(page, url):
 def _assert_bottom_nav(page):
     rail = page.query_selector(".rail")
     assert rail is not None, "应存在底部导航栏"
-    rail_width = rail.bounding_box()["width"]
-    assert rail_width == 390, f"底部导航栏应占满视口宽度，实际 {rail_width}"
+    box = rail.bounding_box()
+    assert box is not None, "底部导航栏应可见"
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 390, (
+        f"底部导航栏应完整显示在视口内，实际 {box}"
+    )
+    assert box["y"] > 0 and box["y"] + box["height"] <= 844, (
+        f"底部导航栏应停在屏幕底部，实际 {box}"
+    )
     for link in rail.query_selector_all("a"):
         right = link.bounding_box()["x"] + link.bounding_box()["width"]
         assert right <= 390, f"导航链接右边界超出视口：{right}"
@@ -234,7 +240,11 @@ def test_mobile_assistant_window_layout(live_server, two_classes):
         page.wait_for_timeout(500)
 
         rail = page.query_selector(".rail")
-        assert rail is None or rail.bounding_box() is None, "手机端助手页应隐藏底部标签栏"
+        rail_box = rail.bounding_box() if rail else None
+        assert rail_box is not None, "新界面手机端助手页保留悬浮底部导航"
+        assert rail_box["x"] >= 0 and rail_box["x"] + rail_box["width"] <= 390, (
+            f"底部导航应完整显示在视口内，实际 {rail_box}"
+        )
         back = page.query_selector(".thread-head .back")
         assert back is not None and back.is_visible(), "左上角返回按钮应可见"
         composer = page.query_selector("#chat-text")

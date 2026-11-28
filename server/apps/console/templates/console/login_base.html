@@ -39,8 +39,13 @@
     .flash:target{outline:2px solid var(--accent)}.card table{display:block;overflow:auto}
     @media(max-width:600px){header{gap:10px}main{padding:0 12px;margin-top:18px}.account{display:none}.card{padding:14px}}
   </style>
+  <link rel="stylesheet" href="{% url 'ui-asset' 'liquid-glass.css' %}?v=11" data-liquid-glass>
+  <link rel="stylesheet" href="{% url 'ui-asset' 'studio-controls.css' %}?v=11">
+  <script defer src="{% url 'ui-asset' 'studio-controls.js' %}?v=11"></script>
+  <script defer src="{% url 'ui-asset' 'liquid-glass.js' %}?v=11"></script>
+  <script defer src="{% url 'ui-asset' 'stable-actions.js' %}?v=11"></script>
 </head>
-<body>
+<body data-ui-admin="{% if ui_is_admin %}true{% else %}false{% endif %}" data-ui-class-roles="{{ ui_class_roles }}">
 <header>
   <strong>班务助手</strong>
   {% if user.is_authenticated %}

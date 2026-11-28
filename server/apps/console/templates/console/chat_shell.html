@@ -1,8 +1,13 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{% if classroom %}{{ classroom.name }} · {% endif %}{{ workspace_label }} · 班务助手</title>
-<style>{% include "console/chat.css" %}</style></head>
-<body><main class="messenger {% if request.resolver_match.url_name == "assistant-chat" %}in-room in-assistant{% elif request.resolver_match.url_name == "class-chat" or request.resolver_match.url_name == "assistant-inbox" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
+<style>{% include "console/chat.css" %}</style>
+<link rel="stylesheet" href="{% url 'ui-asset' 'liquid-glass.css' %}?v=11" data-liquid-glass>
+<link rel="stylesheet" href="{% url 'ui-asset' 'studio-controls.css' %}?v=11">
+<script defer src="{% url 'ui-asset' 'studio-controls.js' %}?v=11"></script>
+<script defer src="{% url 'ui-asset' 'liquid-glass.js' %}?v=11"></script>
+<script defer src="{% url 'ui-asset' 'stable-actions.js' %}?v=11"></script></head>
+<body data-ui-admin="{% if ui_is_admin %}true{% else %}false{% endif %}" data-ui-class-roles="{{ ui_class_roles }}"><main class="messenger {% if request.resolver_match.url_name == "assistant-chat" %}in-room in-assistant{% elif request.resolver_match.url_name == "class-chat" or request.resolver_match.url_name == "assistant-inbox" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
 <nav class="rail" aria-label="主要导航">
 <span class="identity" title="{{ user.get_full_name|default:user.username }}">{{ user.get_full_name|default:user.username|slice:":1" }}</span>
 <a class="{% if workspace_section == "tasks" %}active{% endif %}" href="{% url 'my-tasks' %}" title="待办"><i class="task-icon">✓</i><span>待办</span></a>

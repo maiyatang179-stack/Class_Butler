@@ -1,8 +1,9 @@
 from django.urls import path
 
-from apps.console import ai_settings, assistant_window, campus, groups, reminders, views
+from apps.console import ai_settings, assistant_window, campus, groups, reminders, ui_serve, views
 
 urlpatterns = [
+    path("ui/<str:name>", ui_serve.ui_asset, name="ui-asset"),
     path("classes/<uuid:class_id>/groups/", groups.group_page, name="class-groups"),
     path("settings/ai/", ai_settings.settings_page, name="ai-settings"),
     path("settings/ai/models/", ai_settings.model_list, name="ai-model-list"),

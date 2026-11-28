@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{% if classroom %}{{ classroom.name }} · {% endif %}{{ workspace_label }} · 班务助手</title>
+<style>{% include "console/chat.css" %}</style></head>
+<body data-ui-admin="{% if user.is_authenticated and user.is_superuser %}true{% else %}false{% endif %}" data-ui-class-roles="{% if user.is_authenticated %}{% for membership in user.classrole_set.all %}{{ membership.role }}{% if not forloop.last %} {% endif %}{% endfor %}{% endif %}"><main class="messenger {% if request.resolver_match.url_name == "assistant-chat" %}in-room in-assistant{% elif request.resolver_match.url_name == "class-chat" or request.resolver_match.url_name == "assistant-inbox" %}in-room{% elif request.resolver_match.url_name == "chat-list" %}in-list{% else %}in-workspace{% endif %}">
+<nav class="rail" aria-label="主要导航">
+<span class="identity" title="{{ user.get_full_name|default:user.username }}">{{ user.get_full_name|default:user.username|slice:":1" }}</span>
+<a class="{% if workspace_section == "tasks" %}active{% endif %}" href="{% url 'my-tasks' %}" title="待办"><i class="task-icon">✓</i><span>待办</span></a>
+<a class="{% if workspace_section == "chat" %}active{% endif %}" href="{% url 'chat-list' %}" aria-label="消息" title="消息"><i class="chat-icon"></i><span>消息</span></a>
+{% if nav_can_manage %}<a class="{% if workspace_section == "assistant" %}active{% endif %}" href="{% url 'assistant-chat' %}" title="助手"><i class="bot-icon">✦</i><span>助手</span></a>{% endif %}
+<a class="{% if workspace_section == "classes" %}active{% endif %}" href="{% if nav_is_student_view %}{% url 'my-classes' %}{% else %}{% url 'console-overview' %}{% endif %}" title="班级"><i class="class-icon">▦</i><span>班级</span></a>
+<form class="rail-logout" method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button title="退出账号">退出</button></form></nav>
+{% if workspace_section == "chat" %}
+<aside class="sidebar" aria-label="消息列表">
+<div class="side-top"><h1>消息</h1><label class="search"><i></i><input id="group-search" type="search" placeholder="搜索群聊" aria-label="搜索群聊"></label></div>
+<div class="room-list">
+{% if workspace_assistant %}<a class="room-row assistant-row{% if request.resolver_match.url_name == "assistant-inbox" %} selected{% endif %}" href="{% url 'assistant-inbox' %}" data-name="班务助手">
+<span class="group-avatar assistant-avatar" aria-hidden="true">助手</span>
+<span class="room-copy"><span class="row-title">班务助手</span><span class="preview">{{ workspace_assistant.latest_text|default:"暂无消息" }}</span></span>
+{% if workspace_assistant.unread %}<span class="assistant-badge">{{ workspace_assistant.unread }}</span>{% endif %}</a>{% endif %}
+{% for c in workspace_rooms %}<a class="room-row {% if c.pk == classroom.pk %}selected{% endif %}" {% if c.pk == classroom.pk %}aria-current="page"{% endif %} href="{% url 'class-chat' c.pk %}" data-name="{{ c.name }}">
+<span class="group-avatar hue-{{ c.short_prefix|length|divisibleby:2|yesno:'a,b' }}" aria-hidden="true">{{ c.name|slice:":2" }}</span>
+<span class="room-copy"><span class="row-title">{{ c.name }}</span><span class="preview">{{ c.latest_text|default:"暂无消息" }}</span></span>
+{% if c.latest_at %}<time>{{ c.latest_at|date:"m/d" }}</time>{% endif %}</a>
+{% empty %}<p class="empty">尚未加入班级</p>{% endfor %}
+<p class="empty" id="no-match" hidden>没有匹配的群聊</p></div></aside>
+{% endif %}
+{% block pane %}{% endblock %}</main>
+<script>
+const search=document.querySelector('#group-search'), rooms=[...document.querySelectorAll('.room-row')];
+if(search){
+function filterRooms(){const q=search.value.trim().toLocaleLowerCase();for(const row of rooms)row.hidden=!row.dataset.name.toLocaleLowerCase().includes(q);document.querySelector('#no-match').hidden=!q||rooms.some(r=>!r.hidden)}
+search.addEventListener('input',filterRooms);
+try{
+ const scope='workspace:{{ user.pk }}:';
+ const saved=JSON.parse(sessionStorage.getItem(scope+'sidebar')||'{}');
+ search.value=saved.query||'';filterRooms();
+ document.querySelector('.room-list').scrollTop=saved.scroll||0;
+ addEventListener('pagehide',()=>sessionStorage.setItem(scope+'sidebar',JSON.stringify({query:search.value,scroll:document.querySelector('.room-list').scrollTop})));
+}catch{}
+}
+</script></body></html>

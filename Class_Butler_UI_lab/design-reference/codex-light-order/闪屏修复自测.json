@@ -1,0 +1,124 @@
+{
+  "date": "2026-11-28T05:32:09.547Z",
+  "kind": "真实隔离 Django + HTTP 代理 + jsdom 原位交互回归；非真机帧率测量",
+  "checks": [
+    {
+      "name": "助手：模板、补齐信息、修改事项、确认发布完整闭环保持同一页面",
+      "result": "PASS"
+    },
+    {
+      "name": "五个管理账号：班级选择、消息发送、模板、快捷选项、重新开始、思考开关原位更新",
+      "result": "PASS"
+    },
+    {
+      "name": "student：确认与完成保留任务容器、无关卡片，携带原按钮 action",
+      "result": "PASS"
+    },
+    {
+      "name": "手机交互模式：助手通知内回执原位更新、保留 next 返回目标",
+      "result": "PASS"
+    },
+    {
+      "name": "student_sun：确认与完成保留任务容器、无关卡片，携带原按钮 action",
+      "result": "PASS"
+    },
+    {
+      "name": "两个学生账号：群聊发送、连点防重、请求期间输入/选区保留、断网恢复、轮询保留消息节点",
+      "result": "PASS"
+    },
+    {
+      "name": "班级头像低饱和青蓝/雾紫区分；重复渲染颜色稳定",
+      "result": "PASS"
+    },
+    {
+      "name": "通知修订、人工更正、催办与原确认框、归档均原位更新",
+      "result": "PASS"
+    },
+    {
+      "name": "长期小组新建、保存成员、结束方案保持页面与原确认框",
+      "result": "PASS"
+    }
+  ],
+  "roles": [
+    {
+      "role": "teacher",
+      "assistantSend": "PASS",
+      "newControls": "PASS",
+      "thinking": "PASS",
+      "documentIdentity": "PASS"
+    },
+    {
+      "role": "teacher_wei",
+      "assistantSend": "PASS",
+      "newControls": "PASS",
+      "thinking": "PASS",
+      "documentIdentity": "PASS"
+    },
+    {
+      "role": "monitor",
+      "assistantSend": "PASS",
+      "newControls": "PASS",
+      "thinking": "PASS",
+      "documentIdentity": "PASS"
+    },
+    {
+      "role": "monitor_zhao",
+      "assistantSend": "PASS",
+      "newControls": "PASS",
+      "thinking": "PASS",
+      "documentIdentity": "PASS"
+    },
+    {
+      "role": "admin",
+      "assistantSend": "PASS",
+      "newControls": "PASS",
+      "thinking": "PASS",
+      "documentIdentity": "PASS"
+    },
+    {
+      "role": "student",
+      "viewport": "desktop",
+      "receipt": "PASS",
+      "chat": "PASS",
+      "concurrentTyping": "PASS",
+      "duplicateSubmit": "PASS",
+      "pollIdentity": "PASS",
+      "failureRecovery": "PASS"
+    },
+    {
+      "role": "student_sun",
+      "viewport": "touch 390px simulation",
+      "receipt": "PASS",
+      "chat": "PASS",
+      "concurrentTyping": "PASS",
+      "duplicateSubmit": "PASS",
+      "pollIdentity": "PASS",
+      "failureRecovery": "PASS"
+    }
+  ],
+  "classColors": [
+    {
+      "name": "计算机二班",
+      "tone": "1",
+      "accent": "#8b80ac"
+    },
+    {
+      "name": "物流一班",
+      "tone": "0",
+      "accent": "#548b9c"
+    }
+  ],
+  "result": "PASS",
+  "browser_checks": {
+    "environment": "Windows Edge 实际浏览器操作；手机为查看器 390px 宽度预览，非真机",
+    "desktop_assistant_send": "PASS：发送前后当前文档和输入框保留",
+    "mobile_assistant_send": "PASS：发送后当前文档和输入框保留，布局未整页清空",
+    "mobile_student_ack_done": "PASS：确认仅更新状态，完成仅移除对应待办，当前文档保留",
+    "task_tabs_and_browser_back": "PASS：待处理/已完成与浏览器返回均保留当前文档",
+    "mobile_class_chat_send": "PASS：原聊天记录及输入框保留，新消息显示",
+    "desktop_class_chat_enter_send": "PASS：回车发送成功，文档与输入框保留，侧栏预览更新",
+    "class_avatar_colors": "PASS：物流青蓝、计算机雾紫，与银蓝玻璃风格协调"
+  },
+  "served_latest_assets": "PASS",
+  "scope": "仅独立 UI 测试版前端与代理注入；原项目业务代码及原数据库未修改"
+}

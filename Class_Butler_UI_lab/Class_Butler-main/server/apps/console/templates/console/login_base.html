@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}班务助手{% endblock %}</title>
+  <style>
+    body { font-family: system-ui, "Microsoft YaHei", sans-serif; margin: 0; background: #f5f6f8; color: #222; }
+    header { background: #1f3a5f; color: #fff; padding: 10px 20px; display: flex; gap: 18px; align-items: center; }
+    header a { color: #dce6f5; text-decoration: none; font-size: 14px; }
+    header a:hover { color: #fff; }
+    main { max-width: 1080px; margin: 20px auto; padding: 0 16px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; }
+    th, td { border: 1px solid #dde3ec; padding: 7px 10px; text-align: left; }
+    th { background: #eef2f8; }
+    .btn { display: inline-block; padding: 5px 12px; border: 1px solid #1f3a5f; background: #1f3a5f; color: #fff; border-radius: 4px; cursor: pointer; font-size: 13px; text-decoration: none; }
+    .btn-light { background: #fff; color: #1f3a5f; }
+    .btn-danger { background: #a33; border-color: #a33; }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+    .tag-ok { background: #e2f2e2; color: #17631a; }
+    .tag-warn { background: #fdf3d7; color: #7a5b00; }
+    .tag-bad { background: #fbe3e3; color: #8a1f1f; }
+    .card { background: #fff; border: 1px solid #dde3ec; border-radius: 6px; padding: 14px 18px; margin-bottom: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+    form.inline { display: inline; }
+    .muted { color: #777; font-size: 12px; }
+    .error-box { background: #fbe3e3; border: 1px solid #d99; color: #7a1f1f; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; }
+    :root {color-scheme:light;--ink:#173b3a;--accent:#006c63;--line:#d5e3df}
+    *{box-sizing:border-box} body{color:var(--ink);background:#f4f7f5;line-height:1.55}
+    header{background:#103f3d;padding:12px max(16px,calc((100vw - 1050px)/2));gap:20px;flex-wrap:wrap}
+    header strong{white-space:nowrap} nav{display:flex;gap:16px} header a{color:#eff8f5}.account{margin-left:auto}
+    main{margin:32px auto} h1{font-size:clamp(24px,4vw,34px);letter-spacing:-.04em} h2,h3{margin:0 0 .5rem}
+    .card{border-color:var(--line);border-radius:12px;padding:18px 22px}.btn{background:var(--accent);border-color:var(--accent);border-radius:7px;padding:7px 13px}
+    a{color:var(--accent)}.btn-light{color:var(--accent);background:white}.logout{background:transparent;border:0;color:white;cursor:pointer}
+    .tabs,.actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
+    textarea,input:not([type=hidden]),select{font:inherit;max-width:100%;border:1px solid #a7bbb6;border-radius:6px;padding:6px}
+    textarea{width:100%;resize:vertical}.message{white-space:pre-wrap;overflow-wrap:anywhere}.muted{color:#526962}
+    .grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))} .notice{border-left:4px solid var(--accent)}
+    .flash:target{outline:2px solid var(--accent)}.card table{display:block;overflow:auto}
+    @media(max-width:600px){header{gap:10px}main{padding:0 12px;margin-top:18px}.account{display:none}.card{padding:14px}}
+  </style>
+</head>
+<body data-ui-admin="{% if user.is_authenticated and user.is_superuser %}true{% else %}false{% endif %}" data-ui-class-roles="{% if user.is_authenticated %}{% for membership in user.classrole_set.all %}{{ membership.role }}{% if not forloop.last %} {% endif %}{% endfor %}{% endif %}">
+<header>
+  <strong>班务助手</strong>
+  {% if user.is_authenticated %}
+  <nav aria-label="主要导航">
+    <a href="{% url 'my-tasks' %}">我的待办</a><a href="{% url 'chat-list' %}">群聊</a>
+    {% if user.is_superuser or user.classrole_set.exists %}<a href="{% url 'console-overview' %}">管理班级</a>{% endif %}
+  </nav>
+  <span class="account">{{ user.get_full_name|default:user.username }}</span>
+  <form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button class="logout">退出</button></form>
+  {% endif %}
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

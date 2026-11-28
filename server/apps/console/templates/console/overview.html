@@ -5,5 +5,5 @@
 {% endif %}
 <div class="grid">{% for c in classes %}<article class="card"><h2>{{ c.name }}</h2>
 <p>{{ c.open_tasks }} 项学生待办尚未完成</p><div class="actions"><a class="btn" href="{% url 'class-chat' c.id %}">进入群聊</a>
-<a href="{% url 'console-notices' c.id %}">通知与进度</a><a href="{% url 'console-roster' c.id %}">班级名册</a><a href="{% url 'class-groups' c.id %}">课堂分组</a></div></article>
+<a href="{% url 'console-notices' c.id %}">通知与进度</a><a href="{% url 'console-roster' c.id %}">班级名册</a><a href="{% url 'class-groups' c.id %}?from=classes">班级小组</a></div></article>
 {% empty %}<p>当前账号尚未获得班级管理权限。</p>{% endfor %}</div>{% endblock %}

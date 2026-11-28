@@ -1,5 +1,4 @@
-{% extends "console/base.html" %}{% block content %}
-<h1>{{ classroom.name }} · 长期小组</h1><p><a href="{% url 'class-chat' classroom.pk %}">返回群聊</a></p>
+{% extends "console/base.html" %}{% block title %}{{ classroom.name }} · 班级小组 - 班务助手{% endblock %}{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="返回">‹</a><h2>班级小组</h2><span class="section-meta">{{ classroom.name }}</span>{% endblock %}{% block content %}
 {% if error %}<p class="error-box" role="alert">{{ error }}</p>{% endif %}
 {% if plan %}<div class="card"><h2>{{ plan.title }}</h2><p>{{ plan.get_mode_display }} · 当前方案只作用于之后发布的通知。</p>
 {% if own %}<p>我的小组 · {% if own_team %}{{ own_team.name }}{% else %}尚未分组{% endif %}</p>{% endif %}
@@ -15,10 +14,10 @@
 <button name="action" value="assign">保存成员分配</button></form></div>
 <div class="card"><form method="post">{% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
 <p>结束后可发起新的方案，已发布通知继续按发布时的名单跟进。</p><button name="action" value="close" onclick="return confirm('确定结束这个方案吗？')">结束这个方案</button></form></div>{% endif %}
-{% else %}<div class="card">{% if manager %}<h2>新建长期小组</h2><form method="post">{% csrf_token %}
+{% else %}<div class="card">{% if manager %}<h2>新建班级小组</h2><form method="post">{% csrf_token %}
 <p><label>方案名称 <input name="title" required maxlength="100"></label></p>
 <p><label>分组方式 <select name="mode"><option value="self">学生自选</option><option value="fixed">老师指定</option></select></label></p>
 <p><label>小组名称，每行一个<br><textarea name="names" rows="5" required placeholder="第一组&#10;第二组"></textarea></label></p>
-<button name="action" value="create">新建方案</button></form>{% else %}<p>老师还没有建立长期小组。</p>{% endif %}</div>{% endif %}
+<button name="action" value="create">新建方案</button></form>{% else %}<p>老师还没有建立班级小组。</p>{% endif %}</div>{% endif %}
 {% if history %}<h2>已结束的方案</h2>{% for h in history %}<div class="card"><h3>{{ h.plan.title }}</h3><details><summary>查看当时的成员名单</summary>{% for team_name, student_name in h.rows %}<p>{{ team_name }} · {{ student_name }}</p>{% endfor %}</details><p>{{ h.teams|join:"、" }} · {{ h.plan.closed_at|date:"m月d日 H:i" }}结束</p></div>{% endfor %}{% endif %}
 {% endblock %}

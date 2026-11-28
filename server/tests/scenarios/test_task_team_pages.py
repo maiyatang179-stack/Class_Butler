@@ -49,7 +49,7 @@ def test_student_joins_team_from_task_page(two_classes, frozen_now, client, djan
     assignment = notice.assignment_set.get(student=student)
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" in body
+    assert "去选小组" in body
     assert "还没分组" in body
 
     url = reverse("task-team", args=[assignment.pk])
@@ -62,7 +62,7 @@ def test_student_joins_team_from_task_page(two_classes, frozen_now, client, djan
     assert TeamMember.objects.get(plan=plan, membership__student=student).team.name == "第2组"
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" not in body, "已分组后不再显示选择小组按钮"
+    assert "去选小组" not in body, "已分组后不再显示去选小组按钮"
     assert "我的小组：第2组（1/3 人）" in body
 
 
@@ -94,7 +94,7 @@ def test_deadline_passed_hides_join_button(two_classes, frozen_now, client, djan
     client.force_login(user)
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" not in body, "截止时间已过，按钮应消失"
+    assert "去选小组" not in body, "截止时间已过，去选按钮应消失"
     assert "还没分组" in body
 
 
@@ -165,7 +165,7 @@ def test_cancel_notice_deactivates_temp_plan(two_classes, frozen_now, client, dj
     assert client.get(reverse("task-team", args=[assignment.pk])).status_code == 200
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" not in body, "方案失效后待办不再显示选择小组"
+    assert "去选小组" not in body, "方案失效后待办不再显示去选小组"
 
 
 @pytest.mark.parametrize("expired", [True, False])

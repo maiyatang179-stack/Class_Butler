@@ -39,7 +39,7 @@ def test_teacher_creates_plan(two_classes, client):
     url = reverse("class-groups", args=[room.pk])
     client.force_login(two_classes.user_a)
     body = client.get(url).content.decode()
-    assert "新建长期小组" in body
+    assert "新建班级小组" in body
 
     client.post(url, {"action": "create", "title": "实训分组", "mode": "self", "names": "第一组\n第二组"})
     body = client.get(url).content.decode()
@@ -80,7 +80,7 @@ def test_teacher_closes_plan(two_classes, client, frozen_now):
     assert plan.closed_at == frozen_now
     body = client.get(url).content.decode()
     assert "已结束的方案" in body
-    assert "新建长期小组" in body, "结束后可再新建"
+    assert "新建班级小组" in body, "结束后可再新建"
 
 
 def test_unassigned_block_lists_students(two_classes, client, django_user_model):
@@ -104,7 +104,7 @@ def test_monitor_readonly_post_rejected(two_classes, client):
     url = reverse("class-groups", args=[room.pk])
     client.force_login(two_classes.teacher_a)
     body = client.get(url).content.decode()
-    assert "新建长期小组" not in body
+    assert "新建班级小组" not in body
     assert "结束这个方案" not in body
     assert "保存成员分配" not in body
 

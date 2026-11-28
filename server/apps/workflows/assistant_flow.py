@@ -884,7 +884,10 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
             "materials": item.materials or None,
             "link": item.link if item.link and item.link in text else None,
             "audience": item.audience_label if item.audience_type == "group" and item.audience_label else None,
-            "highlights": grounded_highlights(item.highlights, text) or None,
+            "highlights": grounded_highlights(
+                item.highlights, text,
+                exclude=tuple(v for v in (item.location, item.link) if v),
+            ) or None,
         })
     return AiPrefetch(items)
 
@@ -1668,7 +1671,7 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
         if slots.get(key):
             lines.append(f"{label}：{slots[key]}")
     if slots.get("highlights"):
-        lines.append("要点：")
+        lines.append("要点（摘自原文，修改上面的字段不会改这里）：")
         lines.extend(f"· {point}" for point in slots["highlights"])
     remind = slots.get("remind_before")
     if remind is not None and int(remind) and due is not None:

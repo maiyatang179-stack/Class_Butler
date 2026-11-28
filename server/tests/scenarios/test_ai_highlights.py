@@ -88,10 +88,25 @@ def test_grounded_highlights_keeps_only_facts_from_source():
 
 
 def test_grounded_highlights_limit_and_chinese_digit():
-    assert grounded_highlights([f"第{n}点：说明" for n in range(1, 10)], "一二三四五六七八九") == [
+    assert grounded_highlights([f"第{n}点：说明" for n in range(1, 10)], "".join(f"第{c}点" for c in "一二三四五六七八九")) == [
         f"第{n}点：说明" for n in range(1, 7)]
     assert grounded_highlights(["加分：2分"], "加二分") == ["加分：2分"]
     assert grounded_highlights(["加分：3分"], "加二分") == []
+    assert grounded_highlights(["名额：3人"], "招募人数：30人") == [], "3 不能借 30 通过"
+    assert grounded_highlights(["加分：1分"], "发布一则通知") == [], "“一”不挨量词不算"
+    assert grounded_highlights(["加分：1分"], "赋思想政治分一分") == ["加分：1分"]
+
+
+def test_highlights_drop_repeated_location_and_link():
+    lines = ["地点：J5-104报告厅", "报名：https://f.wps.cn/g/Bu9yYStL/", "招募人数：30人"]
+    assert grounded_highlights(lines, NOTICE, exclude=("J5-104报告厅", "https://f.wps.cn/g/Bu9yYStL/")) == [
+        "招募人数：30人"]
+
+
+def test_many_highlights_do_not_break_extraction():
+    item = PublishItem(title="t", audience_type="class", audience_label="", due_at=_NOW, evidence="t",
+                       highlights=[f"第{n}点" for n in range(12)])
+    assert len(item.highlights) == 12
 
 
 def test_highlights_flow_card_feed_dm(client, two_classes, frozen, notice_model, student_user):
@@ -104,7 +119,7 @@ def test_highlights_flow_card_feed_dm(client, two_classes, frozen, notice_model,
     assert draft.slots["location"] == "J5-104报告厅", "报名模板没有地点字段，AI 识别的地点也要保留"
     card = draft.turns.filter(kind="card").last().text
     assert "地点：J5-104报告厅" in card
-    assert "要点：\n· 活动时间：12月2日（周三）15:00-16:30\n· 招募人数：30人" in card
+    assert "要点（摘自原文，修改上面的字段不会改这里）：\n· 活动时间：12月2日（周三）15:00-16:30\n· 招募人数：30人" in card
 
     _post(client, action="confirm")
     revision = NoticeRevision.objects.get(notice__classroom=two_classes.class_a)

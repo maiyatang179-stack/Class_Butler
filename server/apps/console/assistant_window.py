@@ -219,6 +219,8 @@ def _page(request):
         published_turn = draft.turns.filter(
             role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_PUBLISHED
         ).last()
+    thinking_on = deep_thinking_enabled(user)
+    ai_ready = ai_available()
     return render(
         request,
         "console/assistant_chat.html",
@@ -233,8 +235,11 @@ def _page(request):
             "asking_turn": asking_turn,
             "published_turn": published_turn,
             "request_id": uuid.uuid4(),
-            "deep_thinking_on": deep_thinking_enabled(user),
-            "ai_ready": ai_available(),
+            "deep_thinking_on": thinking_on,
+            "ai_ready": ai_ready,
+            "thinking_hint": thinking_on and ai_ready and draft.classroom is not None and not draft.asking
+            and (not draft.template
+                 or (draft.status == AssistantDraft.STATUS_CONFIRMING and draft.intent == "publish")),
             "is_admin_user": is_admin(user),
         },
     )

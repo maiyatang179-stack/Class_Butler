@@ -15,6 +15,8 @@ from pydantic import ValidationError
 
 from apps.interpretation.providers.base import ModelProvider
 from apps.interpretation.schemas import (
+    ChatRequest,
+    ChatResult,
     ExtractRequest,
     ExtractResult,
     degraded_result,
@@ -22,6 +24,7 @@ from apps.interpretation.schemas import (
 )
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "extract_zh_v2.txt"
+CHAT_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "assistant_chat_zh_v1.txt"
 WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
@@ -29,7 +32,7 @@ def load_prompt() -> str:
     return PROMPT_PATH.read_text(encoding="utf-8")
 
 
-def local_time(request: ExtractRequest) -> datetime:
+def local_time(request: ExtractRequest | ChatRequest) -> datetime:
     """把发送时间换成班级所在时区的本地时间，再交给模型。
 
     sent_at 通常来自 timezone.now()（UTC）；直接发 UTC 时，北京时间 0～8 点
@@ -69,6 +72,7 @@ class HttpModelProvider(ModelProvider):
                             "weekday": WEEKDAYS[local_sent.weekday()],
                             "timezone": request.timezone,
                             "known_groups": request.known_groups,
+                            "recent_notices": request.recent_notices,
                         },
                         ensure_ascii=False,
                     ),
@@ -101,6 +105,51 @@ class HttpModelProvider(ModelProvider):
             return degraded_result(f"模型响应格式异常：{type(e).__name__}")
         except (ValidationError, ValueError) as e:
             return degraded_result(f"模型输出未通过校验：{e}")
+
+
+    def chat(self, request: ChatRequest) -> ChatResult | None:
+        """班务对话：回复老师并可给出草稿修改；任何故障返回 None，不抛异常。"""
+        local_sent = local_time(request)
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": CHAT_PROMPT_PATH.read_text(encoding="utf-8")},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "text": request.text,
+                            "sent_at": local_sent.isoformat(),
+                            "weekday": WEEKDAYS[local_sent.weekday()],
+                            "timezone": request.timezone,
+                            "draft_card": request.draft_card,
+                            "history": request.history,
+                            "recent_notices": request.recent_notices,
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
+            ],
+            "response_format": {"type": "json_object"},
+        }
+        if self.structured:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "assistant_chat", "schema": ChatResult.model_json_schema()},
+            }
+        try:
+            response = httpx.post(
+                f"{self.base_url}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            return ChatResult.model_validate(json.loads(content))
+        except (httpx.HTTPError, json.JSONDecodeError, KeyError, IndexError, TypeError,
+                ValidationError, ValueError):
+            return None
 
 
 def get_provider() -> ModelProvider:

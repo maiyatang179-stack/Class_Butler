@@ -47,13 +47,15 @@ def publish_by_text(notice) -> str:
 
 
 def _revision_text(notice) -> str:
+    """新通知私信（第 15 批统一格式）：第一行事项，下面一行一项写时间、地点等。
+
+    长通知的原文不放进私信正文，私信页在下方折叠显示“查看全文”。
+    """
     revision = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision)
-    parts = []
-    if revision.due_at is None:
-        parts.append(f"{revision.title}。")
-    else:
+    parts = [revision.title]
+    if revision.due_at is not None:
         local = _format_local(revision.due_at, notice.classroom.timezone)
-        parts.append(f"{revision.title}，{time_label(notice.template)} {local}。")
+        parts.append(f"{time_label(notice.template)}：{local}")
     details = revision.details or {}
     if details.get("location"):
         parts.append(f"地点：{details['location']}")
@@ -77,7 +79,7 @@ def render_change_text(notice) -> str | None:
     """生成 change 文案；标题与截止时间均未变化时返回 None，调用方应跳过投递。
 
     时间有变化时以事项标题开头、时间的叫法用 time_label，例如
-    “【物流一班｜WL-001】提交实训报告：截止时间改为 11月28日 18:00。”；
+    “【物流一班｜WL-001】提交实训报告\n截止时间改为：11月28日 18:00”（第 15 批一行一项）；
     仅标题变化时保留“事项改为「新标题」”句式。
     """
     new = NoticeRevision.objects.get(notice=notice, revision=notice.current_revision)
@@ -87,7 +89,7 @@ def render_change_text(notice) -> str | None:
     if new.title != old.title and new.due_at == old.due_at:
         return f"{_prefix(notice)}事项改为「{new.title}」。"
     local = _format_local(new.due_at, notice.classroom.timezone)
-    return f"{_prefix(notice)}{new.title}：{time_label(notice.template)}时间改为 {local}。"
+    return f"{_prefix(notice)}{new.title}\n{time_label(notice.template)}时间改为：{local}"
 
 
 def render_cancel_text(notice) -> str:

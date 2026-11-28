@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import Count, F, Q
 from django.utils import timezone
 
 from apps.chat.models import AssistantDraft, AssistantTurn, ChatMessage
@@ -25,6 +25,7 @@ from apps.roster.teams import create_temp_plan, random_fill
 from apps.workflows.assistant_prefs import deep_thinking_enabled
 from apps.workflows.class_actions import cancel_notice
 from apps.workflows.followups import RemindError, remind_notice
+from apps.workflows.notice_format import clip_title, is_long_text, normalize_body, short_title
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
@@ -40,7 +41,8 @@ from apps.workflows.notice_templates import (
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
-DETAILS_FIELDS = ("location", "materials", "link", "submit_method")
+DETAILS_FIELDS = ("location", "materials", "link", "submit_method", "body")
+CHAT_EDIT_REPLY = "已按你的意思修改，请核对下面的卡片。"
 
 WEEKDAY_NAMES = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4, "周六": 5, "周日": 6, "周天": 6}
 
@@ -683,18 +685,133 @@ QUEUE_NEXT_CHOICES = ("继续下一项", "不用了")
 logger = logging.getLogger(__name__)
 
 
+class AiPrefetch(list):
+    """prefetch_ai 的结果（第 15 批）。
+
+    列表本身是 AI 识别出的事项，和旧接口一样可以直接比较、遍历；
+    另带 reply（班务对话的回复）和 edits（对待确认草稿的修改）。
+    """
+
+    def __init__(self, items=(), reply: str = "", edits: dict | None = None):
+        super().__init__(items)
+        self.reply = reply
+        self.edits = edits or {}
+
+
+RECENT_NOTICE_LIMIT = 5
+
+
+def _recent_notices(classroom, now: datetime) -> list[dict]:
+    """本班最近几条进行中的通知概况，供模型回答“完成得怎么样”：只有统计数字，没有学生姓名。"""
+    notices = (
+        Notice.objects.filter(classroom=classroom, status=Notice.STATUS_ACTIVE)
+        .annotate(
+            total=Count("assignment", filter=Q(assignment__revoked_at__isnull=True)),
+            done=Count("assignment", filter=Q(assignment__revoked_at__isnull=True,
+                                              assignment__done_at__isnull=False)),
+        )
+        .order_by("-created_at")[:RECENT_NOTICE_LIMIT]
+    )
+    notices = list(notices)
+    revisions = {
+        r.notice_id: r for r in NoticeRevision.objects.filter(
+            notice__in=notices, revision=F("notice__current_revision"))
+    }
+    rows = []
+    for notice in notices:
+        revision = revisions.get(notice.pk)
+        if revision is None:
+            continue
+        due = ""
+        if revision.due_at is not None:
+            local = _local(revision.due_at, classroom.timezone)
+            due = f"{time_label(notice.template)} {local.month}月{local.day}日 {local.hour:02d}:{local.minute:02d}"
+        rows.append({
+            "code": notice.short_code,
+            "title": revision.title[:40],
+            "time": due,
+            "done": notice.done,
+            "total": notice.total,
+        })
+    return rows
+
+
+def _known_groups(classroom) -> list[str]:
+    plan = active_class_plan(classroom)
+    if plan is None:
+        return []
+    return list(Team.objects.filter(plan=plan).order_by("name").values_list("name", flat=True))
+
+
+def _chat_history(draft: AssistantDraft) -> list[dict]:
+    turns = list(draft.turns.order_by("-id")[:6])
+    return [{"role": t.role, "text": t.text[:300]} for t in reversed(turns)]
+
+
+TITLE_EDIT_WORDS = ("标题", "事项", "名称", "名字", "叫")
+
+
+def _clean_edits(edits, text: str, now: datetime, tz_name: str) -> dict:
+    """只采用合理的修改：时间必须在将来；地点、链接等必须是老师原话里的字；
+    标题只有老师提到标题（或新标题就在原话里）时才改。
+    模型给的时间没带时区时按班级时区理解，避免和带时区的 now 比较时报错。
+    """
+    if edits is None:
+        return {}
+    clean: dict = {}
+    title = (edits.title or "").strip()
+    if title and (title in text or any(word in text for word in TITLE_EDIT_WORDS)):
+        clean["title"] = title[:30]
+    due = edits.due_at
+    if due is not None and due.tzinfo is None:
+        due = due.replace(tzinfo=ZoneInfo(tz_name))
+    if due is not None and due > now:
+        clean["due_at"] = due
+    if edits.remind_before_minutes is not None:
+        clean["remind_before"] = edits.remind_before_minutes
+    for attr, key in (("location", "location"), ("materials", "materials"),
+                      ("link", "link"), ("submission_method", "submit_method")):
+        value = (getattr(edits, attr) or "").strip()
+        if value and value in text:
+            clean[key] = value
+    return clean
+
+
+def _prefetch_chat(draft: AssistantDraft, text: str, now: datetime) -> list:
+    """待确认时的一句话：交给模型当作班务对话，可能带回草稿修改。"""
+    try:
+        from apps.interpretation.providers.http_model import get_provider
+        from apps.interpretation.schemas import ChatRequest
+
+        card = draft.turns.filter(role=AssistantTurn.ROLE_ASSISTANT, kind=AssistantTurn.KIND_CARD).last()
+        request = ChatRequest(
+            text=text, sent_at=now, timezone=draft.classroom.timezone,
+            draft_card=card.text if card else "",
+            history=_chat_history(draft),
+            recent_notices=_recent_notices(draft.classroom, now),
+        )
+        result = get_provider().chat(request)
+        if result is None:
+            return []
+        edits = _clean_edits(result.edits, text, now, draft.classroom.timezone)
+    except Exception as exc:
+        logger.warning("AI 对话失败 classroom=%s error=%s", draft.classroom_id, type(exc).__name__)
+        return []
+    return AiPrefetch(reply=result.reply.strip(), edits=edits)
+
+
 def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
-    """AI 预取一句话通知的全部事项；未配置/出错/校验失败时返回空列表。
+    """AI 预取：一句新通知的全部事项，或班务对话的回复；不可用时返回空列表。
 
     D-7：只读不写、不发数据库写事务，由视图在 transaction.atomic() 之外
     调用，结果传给 handle_text；handle_text 及其调用链不再发网络请求。
     D-8：失败记 logger.warning（班级 id 与异常类型，不记原文），仍静默
     退回规则提取。
     D-16：没有进行中草稿时按 start_or_resume 的规则只读推断班级——
-    只管一个班就用这个班的时区调用（发完一条接着发下一条的第一句话
-    也能预取）；管多个班不调用（之后本来就要先选班）。不在预取里建草稿。
-    第 10 批：用户关闭深度思考开关时直接返回空列表，不做任何文本
-    判断与网络准备（零网络请求）。
+    只管一个班就用这个班的时区调用；管多个班不调用（之后本来就要先选班）。
+    第 10 批：用户关闭深度思考开关时直接返回空列表（零网络请求）。
+    第 15 批：草稿待确认时把这句话当作班务对话（回答问题或修改草稿）；
+    新的一句话不是通知时，模型返回 chat 意图，结果只带 reply。
     """
     if not deep_thinking_enabled(user):
         return []
@@ -706,7 +823,13 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
         user=user, status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING],
     ).select_related("classroom").first()
     if draft is not None:
-        if draft.classroom is None or draft.template or draft.asking:
+        if draft.classroom is None or draft.asking:
+            return []
+        if draft.status == AssistantDraft.STATUS_CONFIRMING:
+            if draft.intent != "publish":
+                return []
+            return _prefetch_chat(draft, text, now)
+        if draft.template:
             return []
         classroom = draft.classroom
     else:
@@ -721,12 +844,16 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
         from apps.interpretation.schemas import ExtractRequest
 
         request = ExtractRequest(
-            text=text, sent_at=now, timezone=classroom.timezone, known_groups=[],
+            text=text, sent_at=now, timezone=classroom.timezone,
+            known_groups=_known_groups(classroom),
+            recent_notices=_recent_notices(classroom, now),
         )
         result = get_provider().extract(request)
     except Exception as exc:
         logger.warning("AI 提取失败 classroom=%s error=%s", classroom.pk, type(exc).__name__)
         return []
+    if result.intent in ("chat", "query") and (result.reply or "").strip():
+        return AiPrefetch(reply=result.reply.strip())
     if result.intent != "publish" or not result.items:
         return []
     items = []
@@ -742,13 +869,17 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
             if (item.due_at - timedelta(minutes=remind)) <= now:
                 remind = None
         items.append({
-            "title": item.title,
+            "title": item.title[:30] if item.title else item.title,
             "due_at": item.due_at,
             "remind_before": remind,
             "submit_method": item.submission_method,
             "location": item.location,
+            "template": item.template if item.template in TEMPLATES else None,
+            "materials": item.materials or None,
+            "link": item.link if item.link and item.link in text else None,
+            "audience": item.audience_label if item.audience_type == "group" and item.audience_label else None,
         })
-    return items
+    return AiPrefetch(items)
 
 
 def _queue_entry(item: dict) -> dict:
@@ -781,6 +912,16 @@ def _merge_one_ai_item(draft: AssistantDraft, slots: dict, ai_item: dict, now: d
     if not slots.get("location") and _needs(draft, "location") and ai_item.get("location"):
         slots["location"] = ai_item["location"]
         used = True
+    return _merge_extra_fields(slots, ai_item) or used
+
+
+def _merge_extra_fields(slots: dict, ai_item: dict) -> bool:
+    """第 15 批：AI 识别的材料、链接和发送小组，规则不会提取这些，缺什么补什么。"""
+    used = False
+    for key in ("materials", "link", "audience"):
+        if not slots.get(key) and ai_item.get(key):
+            slots[key] = ai_item[key]
+            used = True
     return used
 
 
@@ -811,6 +952,7 @@ def _merge_ai_fields(draft: AssistantDraft, slots: dict, ai_items: list[dict], n
             slots["remind_before"] = ai_items[0]["remind_before"]
         if ai_items[0].get("submit_method"):
             slots["submit_method"] = ai_items[0]["submit_method"]
+        _merge_extra_fields(slots, ai_items[0])
         draft.queue = [_queue_entry(item) for item in ai_items[1:MAX_QUEUE_ITEMS]]
         slots["queue_total"] = len(ai_items)
         slots["queue_index"] = 1
@@ -839,9 +981,11 @@ def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDra
     old.save(update_fields=["queue", "asking", "updated_at"])
 
     slots = {}
-    for key in ("title", "remind_before", "submit_method", "location"):
+    for key in ("title", "remind_before", "submit_method", "location", "materials", "link", "audience"):
         if entry.get(key) is not None:
             slots[key] = entry[key]
+    if old.slots.get("body"):
+        slots["body"] = old.slots["body"]
     due_raw = entry.get("due_at")
     if due_raw:
         due = datetime.fromisoformat(due_raw)
@@ -858,7 +1002,9 @@ def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDra
     slots["queue_index"] = index
     slots["ai_used"] = True
 
-    template = guess_template(entry.get("title") or "")
+    template = entry.get("template")
+    if template not in TEMPLATES:
+        template = guess_template(entry.get("title") or "")
     new_draft = AssistantDraft.objects.create(
         user=old.user, classroom=old.classroom, template=template,
         slots=slots, queue=queue[1:],
@@ -866,6 +1012,20 @@ def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDra
     _say(new_draft, AssistantTurn.ROLE_ASSISTANT, f"接下来是第 {index}/{total} 项。")
     _advance(new_draft, now)
     return new_draft
+
+
+def _apply_chat_edits(draft: AssistantDraft, edits: dict) -> None:
+    """把对话里确定的修改写进草稿（字段已由 _clean_edits 校验）。"""
+    slots = dict(draft.slots)
+    for key, value in edits.items():
+        if key == "due_at":
+            slots["due_at"] = _iso(value)
+            slots["date_only"] = False
+        else:
+            slots[key] = value
+    slots["ai_used"] = True
+    draft.slots = slots
+    draft.save(update_fields=["slots", "updated_at"])
 
 
 def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
@@ -894,18 +1054,36 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
         return draft
 
     is_new_input = not draft.template and not draft.asking
+    ai_reply = getattr(ai_items, "reply", "")
+    ai_edits = getattr(ai_items, "edits", {})
+    if is_new_input and ai_reply and not ai_items:
+        # 第 15 批：深度思考开启时，不是通知的话由 AI 正常回复，不当成通知
+        _say(draft, AssistantTurn.ROLE_ASSISTANT, ai_reply)
+        return draft
+    long_input = is_new_input and is_long_text(text)
     if not draft.template:
         # D-9：多事项时第 1 项按 AI 事项标题猜模板；单项/无 AI 按整句猜
+        # 第 15 批：AI 给出了通知类型就直接用
         multi_first_title = ""
         if ai_items and len(ai_items) > 1 and ai_items[0].get("title"):
             multi_first_title = ai_items[0]["title"]
-        key = guess_template(multi_first_title or text)
+        ai_template = ai_items[0].get("template") if ai_items else None
+        if ai_template in TEMPLATES:
+            key = ai_template
+        else:
+            key = guess_template(multi_first_title or text)
         draft.template = key
         draft.save(update_fields=["template", "updated_at"])
         _say(draft, AssistantTurn.ROLE_ASSISTANT, f"看起来是「{TEMPLATES[key].label}」，按这个模板继续。")
 
     if draft.status == AssistantDraft.STATUS_CONFIRMING:
-        _say(draft, AssistantTurn.ROLE_ASSISTANT, CONFIRMING_GUIDE_MESSAGE)
+        # 第 15 批：深度思考开启时，待确认阶段的话交给 AI 回答，或按原话修改草稿
+        if ai_edits:
+            _apply_chat_edits(draft, ai_edits)
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, ai_reply or CHAT_EDIT_REPLY)
+            _advance(draft, now)
+        else:
+            _say(draft, AssistantTurn.ROLE_ASSISTANT, ai_reply or CONFIRMING_GUIDE_MESSAGE)
         return draft
 
     if is_new_input and ai_items and len(ai_items) >= 2:
@@ -914,6 +1092,8 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
         # 提前返回），只用 AI 的结果；哪一项缺字段就追问哪一项。
         slots = dict(draft.slots)
         _merge_ai_fields(draft, slots, ai_items, now, True)
+        if long_input:
+            slots["body"] = normalize_body(text)
         draft.slots = slots
         draft.asking = ""
         draft.status = AssistantDraft.STATUS_COLLECTING
@@ -924,9 +1104,18 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
     tz = draft.classroom.timezone
     parsed_when, date_only = parse_when_detail(text, now, tz)
     location = extract_location(text)
-    title_candidate = extract_title(text)
+    # 第 15 批：粘贴的长通知不再把整段当标题，取一句短标题，原文排版后另存为正文
+    title_candidate = short_title(text) if long_input else clip_title(extract_title(text))
     slots = dict(draft.slots)
     asking = draft.asking
+    if long_input:
+        slots["body"] = normalize_body(text)
+        if ai_items:
+            # 长通知时规则容易抓错时间（如先写活动时间、后写报名截止），以 AI 为准，规则只补缺
+            if _merge_one_ai_item(draft, slots, ai_items[0], now):
+                slots["ai_used"] = True
+            if slots.get("due_at"):
+                parsed_when = None
 
     if asking:
         if asking == "on_behalf_of":
@@ -1488,6 +1677,8 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     team_line = _team_setup_line(slots, classroom)
     if team_line:
         lines.append(team_line)
+    if slots.get("body"):
+        lines.append(f"全文：已附原文（{len(slots['body'])} 字），同学可在通知里展开查看")
     audience_name = slots.get("audience")
     audience_label = audience_name if audience_name and audience_name != "class" else ""
     duplicate = _find_duplicate(classroom, slots["title"], due, audience_label)

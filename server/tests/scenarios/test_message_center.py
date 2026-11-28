@@ -77,7 +77,7 @@ def test_assistant_inbox_renders_card(two_classes, student_user, client):
     client.force_login(student_user)
     body = client.get(reverse("assistant-inbox")).content.decode()
     assert "物流一班 · WL-001" in body
-    assert "提交实训报告，截止 11月26日 18:00。" in body
+    assert "提交实训报告\n截止：11月26日 18:00" in body
     inbox_feed = body.partition('<div id="feed">')[2]
     assert "【物流一班｜WL-001】提交实训报告" not in inbox_feed, "正文第一行已显示班级与编号，不再重复前缀"
     assert "我已完成" in body

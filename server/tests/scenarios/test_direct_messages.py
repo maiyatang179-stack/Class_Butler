@@ -150,7 +150,7 @@ def test_notify_students_idempotent(two_classes, class_a_students):
 def test_new_message_text(two_classes, class_a_students):
     _publish(two_classes)
     message = DirectMessage.objects.filter(kind="new").first()
-    assert message.text == "【物流一班｜WL-001】提交实训报告，截止 11月26日 18:00。\nowner_a发布"
+    assert message.text == "【物流一班｜WL-001】提交实训报告\n截止：11月26日 18:00\nowner_a发布"
 
 
 def test_revise_sends_change_only_to_pending_students(two_classes, class_a_students):
@@ -171,7 +171,7 @@ def test_revise_sends_change_only_to_pending_students(two_classes, class_a_stude
     assert not DirectMessage.objects.filter(assignment=finished, kind="change").exists()
     pending_dm = DirectMessage.objects.filter(kind="change").get(assignment__student=with_account[1].student)
     assert pending_dm.notice_revision == 2
-    assert pending_dm.text == "【物流一班｜WL-001】提交实训报告：截止时间改为 11月28日 18:00。"
+    assert pending_dm.text == "【物流一班｜WL-001】提交实训报告\n截止时间改为：11月28日 18:00"
 
 
 def test_revise_title_and_due_change_text(two_classes, class_a_students):
@@ -184,7 +184,7 @@ def test_revise_title_and_due_change_text(two_classes, class_a_students):
         changes={"title": "提交实验报告", "due_at": new_due},
     )
     message = DirectMessage.objects.filter(kind="change").first()
-    assert message.text == "【物流一班｜WL-001】提交实验报告：截止时间改为 11月28日 18:00。"
+    assert message.text == "【物流一班｜WL-001】提交实验报告\n截止时间改为：11月28日 18:00"
 
 
 def test_revise_appends_group_system_message(two_classes, class_a_students):

@@ -11,6 +11,14 @@ def is_admin(user) -> bool:
     return user.is_superuser
 
 
+def class_role_labels(user) -> str:
+    """新界面 body 标签用：用户在各班的角色去重后空格连接，只查一次数据库。"""
+    if not user.is_authenticated:
+        return ""
+    roles = set(ClassRole.objects.filter(web_user=user).values_list("role", flat=True))
+    return " ".join(sorted(roles))
+
+
 def is_teacher(user, classroom) -> bool:
     return ClassRole.objects.filter(
         classroom=classroom, web_user=user, role=ClassRole.ROLE_TEACHER

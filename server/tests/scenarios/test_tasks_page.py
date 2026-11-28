@@ -288,7 +288,7 @@ def test_tasks_fragment_query_count_under_limit(two_classes, client, django_user
     )
     body = resp.content.decode()
     assert "我的小组" in body, "批量取组队信息后渲染内容不回归"
-    assert "选择小组" in body, "未分组的临时组队行应显示选组入口"
+    assert "去选小组" in body, "未分组的临时组队行应显示选组入口"
 
 
 def test_tasks_full_page_query_count_under_limit(two_classes, client, django_user_model):

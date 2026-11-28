@@ -7,6 +7,7 @@ assign/close）只允许老师与管理员，学委只读在 Http404 处拦截�
 
 import math
 import random
+import re
 
 from django.db import transaction
 from django.db.models import Count
@@ -68,11 +69,19 @@ def create_plan(room, data) -> None:
 
 
 def assign_members(room, data) -> None:
+    """保存成员分配：只处理表单里实际出现的 student_<id> 字段。
+
+    表单里没出现的同学保持原分组不动（部分表单只列未分组同学）；
+    字段存在但值为空（选了“暂不分组”）时才移出小组。
+    """
     plan = _active_plan(room, str(data.get("plan_id", "")))
     teams = {team.name: team for team in Team.objects.filter(plan=plan)}
     members = Membership.objects.filter(classroom=room, active=True).select_related("student")
     for member in members:
-        name = data.get(f"student_{member.student_id}", "")
+        key = f"student_{member.student_id}"
+        if key not in data:
+            continue
+        name = data.get(key) or ""
         if name and name not in teams:
             raise ValueError("小组名称无效。")
         if name:
@@ -81,6 +90,65 @@ def assign_members(room, data) -> None:
             )
         else:
             TeamMember.objects.filter(plan=plan, membership=member).delete()
+
+
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_NUM_CHARS = "".join(_CN_DIGITS) + "十"
+
+
+def _cn_number_value(text: str) -> int | None:
+    """中文数字串转数值（支持一至九十九）；不是中文数字返回 None。"""
+    if not text or any(ch not in _CN_NUM_CHARS for ch in text):
+        return None
+    if "十" in text:
+        parts = text.split("十")
+        if len(parts) != 2 or (parts[0] and parts[0] not in _CN_DIGITS):
+            return None
+        tens = _CN_DIGITS.get(parts[0], 1) if parts[0] else 1
+        ones = _CN_DIGITS.get(parts[1], 0) if parts[1] else 0
+        if parts[1] and parts[1] not in _CN_DIGITS:
+            return None
+        return tens * 10 + ones
+    if len(text) == 1:
+        return _CN_DIGITS.get(text)
+    return None
+
+
+def _natural_name_key(name: str) -> tuple:
+    """组名自然排序键：阿拉伯数字与中文数字段按数值比较。
+
+    “第2组”排在“第10组”前，“第一组/第二组/第三组”按一二三数值序，
+    避免中文码点序（一<三<二）造成的错乱。
+    """
+    key = []
+    for part in re.split(r"(\d+|[" + _CN_NUM_CHARS + r"]+)", name):
+        if not part:
+            continue
+        if part.isdigit():
+            key.append((0, int(part)))
+            continue
+        value = _cn_number_value(part)
+        if value is not None:
+            key.append((0, value))
+        else:
+            key.append((1, part))
+    return tuple(key)
+
+
+def ordered_teams(teams) -> list:
+    """小组显示顺序：按 Team.sort，sort 相同时按组名自然序。
+
+    旧数据迁移或名册导入可能产生与组名矛盾的 sort（如“第三组”
+    sort=1、“第二组”sort=2）；此时按组名自然序兜底，保证页面顺序
+    符合直觉。正常数据（sort 与组名顺序一致）不受影响。
+    """
+    teams = list(teams)
+    by_sort = sorted(teams, key=lambda t: (t.sort, _natural_name_key(t.name), t.pk))
+    by_name = sorted(teams, key=lambda t: (_natural_name_key(t.name), t.pk))
+    if [t.pk for t in by_sort] != [t.pk for t in by_name]:
+        return by_name
+    return by_sort
 
 
 def close_plan(room, data) -> None:

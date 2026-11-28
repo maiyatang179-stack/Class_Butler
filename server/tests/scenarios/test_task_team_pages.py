@@ -49,7 +49,7 @@ def test_student_joins_team_from_task_page(two_classes, frozen_now, client, djan
     assignment = notice.assignment_set.get(student=student)
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" in body
+    assert "去选小组" in body
     assert "还没分组" in body
 
     url = reverse("task-team", args=[assignment.pk])
@@ -58,11 +58,14 @@ def test_student_joins_team_from_task_page(two_classes, frozen_now, client, djan
     assert "加入" in body
 
     resp = client.post(url, {"team_name": "第2组"})
-    assert resp.status_code == 302
+    assert resp.status_code == 200, "加入成功应留在本页"
+    body = resp.content.decode()
+    assert "已加入第2组" in body, "留页提示应写明加入结果"
     assert TeamMember.objects.get(plan=plan, membership__student=student).team.name == "第2组"
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" not in body, "已分组后不再显示选择小组按钮"
+    assert "去选小组" not in body, "已分组后不再显示去选小组按钮"
+    assert "查看小组" in body, "已分组后显示查看小组入口"
     assert "我的小组：第2组（1/3 人）" in body
 
 
@@ -94,7 +97,7 @@ def test_deadline_passed_hides_join_button(two_classes, frozen_now, client, djan
     client.force_login(user)
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" not in body, "截止时间已过，按钮应消失"
+    assert "去选小组" not in body, "截止时间已过，去选按钮应消失"
     assert "还没分组" in body
 
 
@@ -165,7 +168,7 @@ def test_cancel_notice_deactivates_temp_plan(two_classes, frozen_now, client, dj
     assert client.get(reverse("task-team", args=[assignment.pk])).status_code == 200
 
     body = client.get(reverse("my-tasks")).content.decode()
-    assert "选择小组" not in body, "方案失效后待办不再显示选择小组"
+    assert "去选小组" not in body, "方案失效后待办不再显示去选小组"
 
 
 @pytest.mark.parametrize("expired", [True, False])
@@ -180,7 +183,8 @@ def test_closed_team_page_for_owner(two_classes, frozen_now, client, django_user
     client.force_login(user)
     response = client.get(url)
     assert response.status_code == 200
-    assert "组队已截止，如需调整请联系老师" in response.content.decode()
+    assert "组队已截止" in response.content.decode()
+    assert "如需调整请联系老师" in response.content.decode()
     assert response.context["workspace_section"] == "tasks"
     client.force_login(two_classes.user_b)
     assert client.get(url).status_code == 404

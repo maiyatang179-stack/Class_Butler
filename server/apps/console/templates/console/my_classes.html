@@ -6,6 +6,8 @@
 <div class="card">
   <h3>{{ m.classroom.name }}</h3>
   <p class="muted">我的小组：{{ m.team_name|default:"暂未分组" }}</p>
+  <div class="actions"><a class="btn" href="{% url 'class-chat' m.classroom.pk %}">进入群聊</a>
+  <a class="btn btn-light" href="{% url 'class-groups' m.classroom.pk %}?from=classes">班级小组</a></div>
 </div>
 {% empty %}<p class="empty">暂未加入班级</p>{% endfor %}
 {% endblock %}

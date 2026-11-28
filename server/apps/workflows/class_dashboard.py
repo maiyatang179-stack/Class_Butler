@@ -10,6 +10,7 @@ from apps.roster import selectors as roster_selectors
 from apps.roster.models import Membership, Team, TeamMember
 from apps.roster.permissions import managed_class_ids
 from apps.roster.selectors import team_of
+from apps.roster.teams import ordered_teams
 
 get_authorized_class = roster_selectors.get_authorized_class
 list_authorized_classes = roster_selectors.list_authorized_classes
@@ -38,10 +39,11 @@ def overdue_notices_for(user):
 def assignment_team_info(assignment, now=None) -> dict | None:
     """学生待办卡片的组队信息（6B REQ-F-01）：我的小组、组人数、能否选组。
 
-    通知没有关联组队方案、或方案已失效时返回 None。
+    通知没有关联组队方案时返回 None。方案提前结束（active=False）时
+    仍返回信息：closed=True、can_view=True，学生可以进只读页看分组。
     """
     plan = assignment.notice.team_plan
-    if plan is None or not plan.active:
+    if plan is None:
         return None
     now = now or timezone.now()
     membership = Membership.objects.filter(
@@ -50,29 +52,34 @@ def assignment_team_info(assignment, now=None) -> dict | None:
     if membership is None:
         return None
     team = team_of(membership, plan)
-    info = {"plan": plan, "team": team, "team_count": 0, "can_join": False}
+    info = {"plan": plan, "team": team, "team_count": 0,
+            "can_join": False, "has_team": team is not None}
     if team is not None:
         info["team_count"] = TeamMember.objects.filter(team=team).count()
-    else:
-        info["can_join"] = (
-            plan.scope == "notice" and plan.mode == "self"
-            and (plan.join_deadline is None or now < plan.join_deadline)
-        )
+    closed = (
+        not plan.active
+        or (plan.join_deadline is not None and now >= plan.join_deadline)
+    )
+    info["closed"] = closed
+    info["can_join"] = (
+        not closed and plan.scope == "notice" and plan.mode == "self"
+    )
+    info["can_view"] = plan.scope == "notice" and (info["can_join"] or closed)
     return info
 
 
 def assignment_team_infos(assignments, now=None) -> dict:
     """assignment_team_info 的批量版：固定几次查询填充整页待办卡片。
 
-    返回 {assignment.pk: info | None}，info 四键结构与单条版完全一致；
-    无方案、方案失效或查不到名册的行值为 None。
+    返回 {assignment.pk: info | None}，info 键结构与单条版完全一致；
+    无方案或查不到名册的行值为 None（提前结束的方案仍返回信息）。
     """
     infos = {}
     active_plans = {}
     memberships = {}
     for assignment in assignments:
         plan = assignment.notice.team_plan
-        if plan is None or not plan.active:
+        if plan is None:
             infos[assignment.pk] = None
             continue
         active_plans[assignment.pk] = plan
@@ -113,14 +120,19 @@ def assignment_team_infos(assignments, now=None) -> dict:
             infos[assignment.pk] = None
             continue
         team = member_team.get((plan.pk, membership.pk))
-        info = {"plan": plan, "team": team, "team_count": 0, "can_join": False}
+        info = {"plan": plan, "team": team, "team_count": 0,
+                "can_join": False, "has_team": team is not None}
         if team is not None:
             info["team_count"] = counts.get(team.pk, 0)
-        else:
-            info["can_join"] = (
-                plan.scope == "notice" and plan.mode == "self"
-                and (plan.join_deadline is None or now < plan.join_deadline)
-            )
+        closed = (
+            not plan.active
+            or (plan.join_deadline is not None and now >= plan.join_deadline)
+        )
+        info["closed"] = closed
+        info["can_join"] = (
+            not closed and plan.scope == "notice" and plan.mode == "self"
+        )
+        info["can_view"] = plan.scope == "notice" and (info["can_join"] or closed)
         infos[assignment.pk] = info
     return infos
 
@@ -128,7 +140,7 @@ def assignment_team_infos(assignments, now=None) -> dict:
 def temp_teams_overview(plan) -> list:
     """选组页数据（6B REQ-F-02）：每组的人数、成员名字、是否满员。"""
     teams = []
-    for team in Team.objects.filter(plan=plan).order_by("sort", "pk"):
+    for team in ordered_teams(Team.objects.filter(plan=plan)):
         members = list(
             TeamMember.objects.filter(team=team).select_related("membership__student")
         )
@@ -140,6 +152,38 @@ def temp_teams_overview(plan) -> list:
             "full": plan.team_size is not None and count >= plan.team_size,
         })
     return teams
+
+
+def task_team_context(assignment, now=None) -> dict | None:
+    """本次组队页数据（第 12 批）：我的小组、组员、各组名单、是否截止。
+
+    通知没有关联组队方案时返回 None；已分组学生也能拿到 my_team，
+    页面据此展示“我在这组”并提供换组。
+    """
+    plan = assignment.notice.team_plan
+    if plan is None:
+        return None
+    now = now or timezone.now()
+    closed = not plan.active or (
+        plan.join_deadline is not None and plan.join_deadline <= now
+    )
+    membership = Membership.objects.filter(
+        classroom_id=assignment.classroom_id, student_id=assignment.student_id
+    ).first()
+    my_team = team_of(membership, plan) if membership is not None else None
+    teams = temp_teams_overview(plan)
+    my_team_members = []
+    my_team_count = 0
+    if my_team is not None:
+        row = next((t for t in teams if t["name"] == my_team.name), None)
+        my_team_members = row["members"] if row else []
+        my_team_count = row["count"] if row else 0
+    return {
+        "plan": plan, "closed": closed, "my_team": my_team,
+        "my_team_members": my_team_members, "my_team_count": my_team_count,
+        "teams": teams,
+        "can_join": not closed and plan.scope == "notice" and plan.mode == "self",
+    }
 
 
 def team_deadline_notices_for(user):

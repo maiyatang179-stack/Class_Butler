@@ -3,7 +3,7 @@
 <h2>{{ a.title }}</h2><p>{{ a.time_label }} {{ a.due|date:"m月d日 H:i" }}　
 {% if a.done_at %}{{ a.done_state }}{% elif a.due < now %}<b>已逾期</b>{% elif a.nudged_at or a.reminder and a.reminder <= now %}<b>待办提醒</b>{% elif a.ack_at %}已收到{% else %}待确认{% endif %}</p>
 {% if a.team_info %}<p>我的小组：{% if a.team_info.team %}{{ a.team_info.team.name }}{% if a.team_info.plan.team_size %}（{{ a.team_info.team_count }}/{{ a.team_info.plan.team_size }} 人）{% endif %}{% else %}还没分组{% endif %}
-{% if a.team_info.can_join %}　<a href="{% url 'task-team' a.pk %}">选择小组 ›</a>{% endif %}</p>{% endif %}
+{% if a.team_info.can_view %}　<a href="{% url 'task-team' a.pk %}">{% if a.team_info.can_join and not a.team_info.has_team %}去选小组{% else %}查看小组{% endif %} ›</a>{% endif %}</p>{% endif %}
 <div class="actions">{% if not a.done_at %}
 <form method="post" action="{% url 'task-receipt' a.pk %}">{% csrf_token %}
 {% if not a.ack_at %}<button class="btn btn-light" name="action" value="ack">确认收到</button>{% else %}<span class="tag tag-warn">已确认</span>{% endif %}

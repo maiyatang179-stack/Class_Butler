@@ -39,7 +39,7 @@ def test_teacher_creates_plan(two_classes, client):
     url = reverse("class-groups", args=[room.pk])
     client.force_login(two_classes.user_a)
     body = client.get(url).content.decode()
-    assert "新建长期小组" in body
+    assert "新建班级小组" in body
 
     client.post(url, {"action": "create", "title": "实训分组", "mode": "self", "names": "第一组\n第二组"})
     body = client.get(url).content.decode()
@@ -80,7 +80,7 @@ def test_teacher_closes_plan(two_classes, client, frozen_now):
     assert plan.closed_at == frozen_now
     body = client.get(url).content.decode()
     assert "已结束的方案" in body
-    assert "新建长期小组" in body, "结束后可再新建"
+    assert "新建班级小组" in body, "结束后可再新建"
 
 
 def test_unassigned_block_lists_students(two_classes, client, django_user_model):
@@ -104,7 +104,7 @@ def test_monitor_readonly_post_rejected(two_classes, client):
     url = reverse("class-groups", args=[room.pk])
     client.force_login(two_classes.teacher_a)
     body = client.get(url).content.decode()
-    assert "新建长期小组" not in body
+    assert "新建班级小组" not in body
     assert "结束这个方案" not in body
     assert "保存成员分配" not in body
 
@@ -122,13 +122,13 @@ def test_student_views_and_joins(two_classes, client, django_user_model):
     client.force_login(user)
     body = client.get(url).content.decode()
     assert "我的小组" in body
-    assert "暂未分组" in body or "尚未分组" in body
+    assert "请选择你的小组" in body, "自选模式未分组应显示选组指引"
     assert "加入" in body, "自选模式应有加入按钮"
 
     client.post(url, {"action": "join", "plan_id": plan.pk, "group_name": "第二组"})
     assert TeamMember.objects.get(plan=plan, membership=membership).team.name == "第二组"
     body = client.get(url).content.decode()
-    assert "我的小组 · 第二组" in body
+    assert "第二组" in body and "我的小组" in body, "加入后我的小组卡应显示组名"
 
 
 def test_student_fixed_cannot_join(two_classes, client, django_user_model):

@@ -3,34 +3,24 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
 from apps.console.campus import visible_rooms
+from apps.console.navigation import back_context, classes_home, from_value
 from apps.roster import selectors
 from apps.roster.models import Membership, Team, TeamMember, TeamPlan
-from apps.roster.permissions import can_manage_class, manages_any_class
+from apps.roster.permissions import can_manage_class
 from apps.roster.teams import change_teams, ordered_teams
 
-_FROM_VALUES = ("chat", "classes")
+_GROUPS_FROM = ("chat", "classes")
 
 
-def _from_value(request) -> str:
+def _from(request) -> str:
     """进入来源：只认 chat / classes，其他一律当作没传（按 classes 处理）。"""
-    value = request.GET.get("from", "")
-    return value if value in _FROM_VALUES else ""
-
-
-def _back_url(user, room, from_value) -> str:
-    if from_value == "chat":
-        return reverse("class-chat", args=[room.pk])
-    # 与左侧导航“班级”同源：nav_is_student_view = not manages_any_class。
-    # 学委有 ClassRole（能发布催办），导航“班级”指向班级总览，返回也应回总览。
-    if manages_any_class(user):
-        return reverse("console-overview")
-    return reverse("my-classes")
+    return from_value(request, _GROUPS_FROM)
 
 
 @login_required
 def group_page(request, class_id):
     room = get_object_or_404(visible_rooms(request.user), pk=class_id)
-    from_value = _from_value(request)
+    from_value = _from(request)
     error = ""
     if request.method == "POST":
         try:
@@ -77,5 +67,7 @@ def group_page(request, class_id):
         "teams": teams,
         "unassigned": [m for m in members if m.pk not in member_team],
         "history": history,
-        "back_url": _back_url(request.user, room, from_value),
+        "back_url": back_context(
+            request, room, (classes_home(request.user), "返回班级"), _GROUPS_FROM
+        )[0],
     })

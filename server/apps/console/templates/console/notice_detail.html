@@ -1,6 +1,6 @@
 {% extends "console/base.html" %}
 {% block title %}{{ notice.short_code }} - 通知详情{% endblock %}
-{% block content %}
+{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>通知详情</h2>{% if classroom %}<span class="section-meta">{{ classroom.name }}</span>{% endif %}{% endblock %}{% block content %}
 <h1>{{ classroom.name }} · {{ notice.short_code }}
   <span class="tag {% if notice.status == 'active' %}tag-ok{% elif notice.status == 'cancelled' %}tag-bad{% else %}tag-warn{% endif %}">{{ notice.get_status_display }}</span>
 </h1>
@@ -10,9 +10,9 @@
 {% if can_remind or can_manage %}
 <div class="card">
   <h3>操作</h3>
-  {% if can_manage and new_member_count %}<form method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">{% csrf_token %}<input type="hidden" name="action" value="add_recipients"><button class="btn">补发给 {{ new_member_count }} 位新同学</button></form>{% endif %}
+  {% if can_manage and new_member_count %}<form method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}{% if keep_query %}?{{ keep_query }}{% endif %}">{% csrf_token %}<input type="hidden" name="action" value="add_recipients"><button class="btn">补发给 {{ new_member_count }} 位新同学</button></form>{% endif %}
   {% if can_manage %}
-  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}{% if keep_query %}?{{ keep_query }}{% endif %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="revise">
     <input type="hidden" name="expected_revision" value="{{ notice.current_revision }}">
@@ -22,17 +22,17 @@
   </form>
   {% endif %}
   {% if can_remind %}
-  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}{% if keep_query %}?{{ keep_query }}{% endif %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="remind">
     <button class="btn" onclick="return confirm('将向全部未完成学生发送催办，确认？')">催办</button>
   </form>
   {% endif %}
   {% if can_manage %}
-  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}{% if keep_query %}?{{ keep_query }}{% endif %}">
     {% csrf_token %}<input type="hidden" name="action" value="close"><button class="btn btn-light">归档</button>
   </form>
-  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}{% if keep_query %}?{{ keep_query }}{% endif %}">
     {% csrf_token %}<input type="hidden" name="action" value="cancel"><button class="btn btn-danger">取消</button>
   </form>
   {% endif %}
@@ -62,7 +62,7 @@
       <td>{{ a.assignment.done_at|default:"—" }}</td>
       {% if can_manage %}
       <td>
-        <form class="inline" method="post" action="{% url 'console-manual-mark' classroom.id notice.short_code %}">
+        <form class="inline" method="post" action="{% url 'console-manual-mark' classroom.id notice.short_code %}{% if keep_query %}?{{ keep_query }}{% endif %}">
           {% csrf_token %}
           <input type="hidden" name="assignment_id" value="{{ a.assignment.id }}">
           <select name="mark"><option value="done">完成</option><option value="ack">确认</option><option value="reset">重置</option></select>

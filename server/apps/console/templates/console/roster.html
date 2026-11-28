@@ -1,6 +1,6 @@
 {% extends "console/base.html" %}
 {% block title %}{{ classroom.name }} - 班级与名册{% endblock %}
-{% block content %}
+{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>班级与名册</h2>{% if classroom %}<span class="section-meta">{{ classroom.name }}</span>{% endif %}{% endblock %}{% block content %}
 <h1>{{ classroom.name }} · 班级与名册</h1>
 {% if can_manage %}
 <p>

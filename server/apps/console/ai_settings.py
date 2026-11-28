@@ -4,6 +4,7 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.debug import sensitive_post_parameters
 
+from apps.console.navigation import classes_home, classes_home_label
 from apps.roster.permissions import is_admin
 from apps.workflows.model_settings import configure, current, fetch_models, normalize_base_url
 
@@ -51,7 +52,9 @@ def settings_page(request):
             form.add_error(None, str(exc))
     return render(request, "console/ai_settings.html",
                   {"form": form, "status": status, "has_key": has_key,
-                   "needs_rekey": config.needs_rekey})
+                   "needs_rekey": config.needs_rekey,
+                   "back_url": classes_home(request.user),
+                   "back_label": classes_home_label(request.user)})
 
 
 def _timeout(raw) -> int:

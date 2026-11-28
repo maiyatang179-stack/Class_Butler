@@ -11,7 +11,7 @@
 {% if m.revision.details.materials %}<p>需带：{{ m.revision.details.materials }}</p>{% endif %}
 {% if m.revision.details.link %}<p>链接：{{ m.revision.details.link }}</p>{% endif %}
 {% if m.revision.details.submit_method %}<p>提交方式：{{ m.revision.details.submit_method }}</p>{% endif %}
-{% if manager %}<a href="{% url 'console-notice-detail' classroom.id m.notice.short_code %}">查看完成情况 ›</a>{% endif %}
+{% if manager %}<a href="{% url 'console-notice-detail' classroom.id m.notice.short_code %}?from=chat">查看完成情况 ›</a>{% endif %}
 {% if m.task and m.notice.status == "active" %}{% if m.task.done_at %}<small>{{ m.done_state }}</small>{% else %}{% include "console/receipt.html" with task=m.task %}{% endif %}{% endif %}
 </section>{% endif %}{% if m.assistant_reply %}<p class="assistant-status">班务助手 · {{ m.assistant_reply }}</p>{% endif %}</div></article>
 {% empty %}<p class="empty">还没有群消息</p>{% endfor %}

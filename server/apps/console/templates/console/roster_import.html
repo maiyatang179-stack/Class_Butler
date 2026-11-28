@@ -1,6 +1,6 @@
 {% extends "console/base.html" %}
 {% block title %}导入名册 - {{ classroom.name }}{% endblock %}
-{% block content %}
+{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>导入名册</h2>{% if classroom %}<span class="section-meta">{{ classroom.name }}</span>{% endif %}{% endblock %}{% block content %}
 <h1>{{ classroom.name }} · 导入名册</h1>
 {% if committed %}
 <div class="card"><strong>名册已提交生效。</strong> <a class="btn btn-light" href="{% url 'console-roster' classroom.id %}">返回名册</a></div>

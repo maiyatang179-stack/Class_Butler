@@ -1,4 +1,4 @@
-{% extends "console/base.html" %}{% block content %}
+{% extends "console/base.html" %}{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>AI 设置</h2>{% if classroom %}<span class="section-meta">{{ classroom.name }}</span>{% endif %}{% endblock %}{% block content %}
 <style>
 .ai-settings{max-width:720px}
 .ai-settings .field{margin:0 0 18px}

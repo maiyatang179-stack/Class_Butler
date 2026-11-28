@@ -1,0 +1,83 @@
+{% extends "console/chat_shell.html" %}{% block pane %}<section class="task-pane"><div class="thread-head"><h2>我的待办</h2></div><div class="task-scroll" id="task-scroll">
+{% if has_membership %}
+{% if push_key %}
+<div class="actions"><button class="btn btn-light" id="push-toggle" data-on="0" data-push-url="{% url 'push-subscription' %}">设备提醒：未开启</button><span role="status" id="push-state"></span></div>
+<form hidden id="push-token">{% csrf_token %}</form>
+<script>
+async function devicePush(enable){
+ const status=document.getElementById('push-state');
+ const btn=document.getElementById('push-toggle');
+ try {
+  if(!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window)) throw Error('当前浏览器或访问地址不支持设备提醒');
+  if(enable && await Notification.requestPermission()!=='granted') throw Error('浏览器未授予通知权限');
+  await navigator.serviceWorker.register('/service-worker.js');
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(enable && !sub){
+   const raw='{{ push_key|escapejs }}'.replace(/-/g,'+').replace(/_/g,'/');
+   sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob(raw),c=>c.charCodeAt(0))});
+  }
+   const r=await fetch(btn.dataset.pushUrl,{method:'POST',headers:{'X-CSRFToken':document.querySelector('#push-token input').value,'Content-Type':'application/json'},body:JSON.stringify(enable?sub:{disable:true})});
+  if(!r.ok || r.redirected) throw Error('订阅保存失败，请刷新后重试');
+  if(!enable && sub) await sub.unsubscribe();
+  btn.dataset.on=enable?'1':'0';
+  btn.textContent=enable?'设备提醒：已开启':'设备提醒：未开启';
+  status.textContent=enable?'本设备已开启提醒':'本设备已关闭提醒';
+ } catch(e){status.textContent=e.message;}
+}
+document.getElementById('push-toggle').onclick=function(){devicePush(this.dataset.on!=='1')};
+</script>{% endif %}
+<h2>我的任务</h2>
+<nav class="tabs"><a class="{% if not completed %}chosen{% endif %}" href="{% url 'my-tasks' %}?view=pending">待处理</a><a class="{% if completed %}chosen{% endif %}" href="{% url 'my-tasks' %}?view=done">已完成</a></nav>
+<div id="task-list" data-view="{% if completed %}done{% else %}pending{% endif %}" data-url="{% url 'my-tasks' %}">
+{% include "console/task_list.html" %}
+</div>
+<script>
+(function(){
+ const box=document.getElementById('task-list');
+ if(!box) return;
+ const base=box.dataset.url;
+ const view=box.dataset.view;
+ let mouseDown=false;
+ box.addEventListener('mousedown',()=>{mouseDown=true});
+ addEventListener('mouseup',()=>{mouseDown=false});
+ setInterval(async()=>{
+  if(document.hidden || mouseDown) return;
+  if(box.contains(document.activeElement) && document.activeElement!==document.body) return;
+  try{
+   const r=await fetch(`${base}?view=${view}&fragment=1`,{headers:{'X-Requested-With':'fetch'}});
+   if(!r.ok) return;
+   const text=await r.text();
+   const template=document.createElement('template');
+   template.innerHTML=text;
+   const fresh=template.content.firstElementChild;
+   if(!fresh) return;
+   if(fresh.dataset.version===box.firstElementChild.dataset.version) return;
+   box.replaceChildren(fresh);
+  }catch(e){}
+ },30000);
+})();
+</script>
+{% endif %}
+{% if is_manager %}
+{% if on_behalf_rows %}
+<h2>学委代发</h2>
+{% for n in on_behalf_rows %}<article class="card notice on-behalf-card"><span class="muted">{{ n.classroom.name }} · {{ n.short_code }}</span>
+<h2>{{ n.publisher_name }}代您发布了 {{ n.short_code }}：{{ n.current_title }}</h2>
+<div class="actions"><a href="{% url 'console-notice-detail' n.classroom_id n.short_code %}">查看详情 ›</a><form method="post" action="{% url 'teacher-ack' n.pk %}">{% csrf_token %}
+<button class="btn" type="submit">知道了</button></form></div></article>
+{% endfor %}
+{% endif %}
+<h2>需要我处理</h2>
+{% for t in team_rows %}<article class="card notice"><span class="muted">{{ t.classroom.name }} · {{ t.notice.short_code }}</span>
+<h2>{{ t.notice.short_code }} 组队已截止，还有 {{ t.unassigned }} 人没分组</h2><p>{{ t.title }}</p>
+<div class="actions"><a href="{% url 'console-notice-detail' t.classroom_id t.notice.short_code %}">查看详情</a>
+<form method="post" action="{% url 'task-team-fill' t.notice.pk %}">{% csrf_token %}
+<button class="btn" type="submit">随机分配</button></form></div></article>
+{% endfor %}
+{% for m in manage_rows %}<article class="card notice"><span class="muted">{{ m.classroom.name }} · {{ m.notice.short_code }}</span>
+<h2>{{ m.title }}</h2><p>已过截止时间，还有 {{ m.pending }} 人未完成</p>
+<div class="actions"><a href="{% url 'console-notice-detail' m.classroom_id m.notice.short_code %}">查看详情</a></div></article>
+{% empty %}{% if not team_rows %}<div class="card">暂时没有需要处理的事</div>{% endif %}{% endfor %}
+{% endif %}
+</div></section>{% endblock %}

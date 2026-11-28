@@ -1,0 +1,419 @@
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #28323f;
+  background: #e9edf2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 255, 0.86), transparent 42%),
+    radial-gradient(ellipse at 88% 92%, rgba(207, 220, 233, 0.64), transparent 48%),
+    #e9edf2;
+}
+
+button,
+select,
+input {
+  font: inherit;
+}
+
+button,
+select,
+.motion-control {
+  min-height: 44px;
+}
+
+button {
+  cursor: pointer;
+}
+
+.demo-bar {
+  position: relative;
+  z-index: 2;
+  min-height: 76px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 20px;
+  background: rgba(248, 251, 255, 0.7);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow: 0 8px 28px rgba(40, 50, 63, 0.06), inset 0 -1px rgba(70, 90, 115, 0.08);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
+  backdrop-filter: blur(24px) saturate(135%);
+}
+
+.demo-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+
+.demo-mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  color: #fff;
+  font-weight: 650;
+  background: linear-gradient(145deg, #465a73, #2b3d54);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.3), 0 5px 14px rgba(43, 61, 84, 0.14);
+}
+
+.demo-heading {
+  display: grid;
+  gap: 2px;
+}
+
+.demo-heading strong {
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
+
+.demo-heading small {
+  color: #667386;
+  font-size: 12px;
+}
+
+.demo-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.control-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #667386;
+  font-size: 13px;
+}
+
+.control-field select {
+  min-width: 104px;
+  padding: 0 32px 0 12px;
+  border: 1px solid rgba(70, 90, 115, 0.18);
+  border-radius: 9px;
+  color: #28323f;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.segmented {
+  display: flex;
+  padding: 3px;
+  border: 1px solid rgba(70, 90, 115, 0.14);
+  border-radius: 11px;
+  background: rgba(218, 226, 234, 0.48);
+}
+
+.segmented button {
+  min-width: 64px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  color: #667386;
+  background: transparent;
+}
+
+.segmented button[aria-pressed="true"] {
+  color: #2b3d54;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 2px 7px rgba(40, 50, 63, 0.08), inset 0 1px rgba(255, 255, 255, 0.8);
+}
+
+.motion-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  color: #465a73;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.motion-control input {
+  width: 18px;
+  height: 18px;
+  accent-color: #465a73;
+}
+
+.replay-button {
+  padding: 0 16px;
+  border: 1px solid rgba(70, 90, 115, 0.2);
+  border-radius: 9px;
+  color: #fff;
+  background: linear-gradient(135deg, #465a73, #2b3d54);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.demo-status {
+  flex: none;
+  max-width: 190px;
+  overflow: hidden;
+  color: #667386;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demo-stage {
+  height: calc(100dvh - 76px);
+  min-height: 320px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  overflow: auto;
+}
+
+.device-shell {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: #e9edf2;
+}
+
+.device-shell iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #e9edf2;
+}
+
+.demo-stage[data-device="mobile"] {
+  padding: 20px;
+}
+
+.demo-stage[data-device="mobile"] .device-shell {
+  box-sizing: content-box;
+  width: 390px;
+  max-width: 100%;
+  height: min(844px, 100%);
+  flex: none;
+  border: 1px solid rgba(70, 90, 115, 0.2);
+  border-radius: 22px;
+  box-shadow: 0 18px 48px rgba(40, 50, 63, 0.12), inset 0 1px rgba(255, 255, 255, 0.7);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid #3569ac;
+  outline-offset: 3px;
+}
+
+button:active {
+  transform: scale(0.98);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .demo-bar {
+    background: #f8fbff;
+  }
+}
+
+@media (max-width: 1060px) {
+  .demo-status {
+    display: none;
+  }
+
+  .demo-bar {
+    gap: 12px;
+  }
+
+  .demo-controls {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 700px) {
+  .demo-bar {
+    padding: 10px 12px;
+    flex-wrap: wrap;
+  }
+
+  .demo-title {
+    width: 100%;
+  }
+
+  .demo-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+
+  .demo-heading small {
+    display: none;
+  }
+
+  .demo-controls {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .demo-stage {
+    height: calc(100dvh - 142px);
+  }
+
+  .demo-stage[data-device="mobile"] {
+    padding: 0;
+  }
+
+  .demo-stage[data-device="mobile"] .device-shell {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none !important;
+  }
+
+  button:active {
+    transform: none;
+  }
+}
+body {
+  background:
+    radial-gradient(900px 620px at 12% -12%, rgba(255, 255, 255, 0.96), transparent 64%),
+    radial-gradient(760px 580px at 94% -4%, rgba(157, 191, 221, 0.4), transparent 70%),
+    radial-gradient(760px 620px at 88% 110%, rgba(225, 203, 184, 0.32), transparent 68%),
+    radial-gradient(720px 560px at -5% 102%, rgba(176, 202, 193, 0.28), transparent 66%),
+    linear-gradient(145deg, #edf2f6 0%, #e7ecf2 55%, #dde7f0 100%);
+}
+
+.demo-bar {
+  border-bottom-color: rgba(255, 255, 255, 0.88);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(247, 250, 253, 0.64));
+  box-shadow:
+    0 12px 34px -26px rgba(36, 48, 61, 0.4),
+    inset 0 1px rgba(255, 255, 255, 0.9);
+}
+
+.demo-mark {
+  background:
+    radial-gradient(circle at 32% 20%, rgba(255, 255, 255, 0.22), transparent 34%),
+    linear-gradient(145deg, #4b6079, #293b52);
+  box-shadow:
+    inset 0 1px rgba(255, 255, 255, 0.34),
+    inset 0 -1px rgba(17, 29, 43, 0.28),
+    0 8px 20px -10px rgba(43, 61, 84, 0.52);
+}
+
+.demo-controls {
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.54);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.62);
+}
+
+.control-field span {
+  letter-spacing: 0.01em;
+}
+
+.control-field select {
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.control-field select:hover {
+  border-color: rgba(70, 90, 115, 0.3);
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.segmented {
+  background: rgba(214, 224, 234, 0.56);
+  box-shadow: inset 0 1px 2px rgba(36, 48, 61, 0.04);
+}
+
+.segmented button {
+  transition:
+    color 160ms ease,
+    background-color 200ms ease,
+    box-shadow 200ms ease,
+    transform 100ms ease;
+}
+
+.segmented button:hover {
+  color: #35495f;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.segmented button[aria-pressed="true"] {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(247, 250, 253, 0.72));
+  box-shadow:
+    0 3px 10px -5px rgba(36, 48, 61, 0.3),
+    inset 0 1px rgba(255, 255, 255, 0.92);
+}
+
+.replay-button,
+.segmented button,
+.demo-controls select {
+  transition:
+    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms ease;
+}
+
+.replay-button:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 10px 24px -12px rgba(43, 61, 84, 0.6),
+    inset 0 1px rgba(255, 255, 255, 0.24);
+}
+
+.replay-button:active,
+.segmented button:active {
+  transform: scale(0.98);
+}
+
+.motion-control {
+  border-radius: 9px;
+  transition: background-color 160ms ease;
+}
+
+.motion-control:hover {
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.device-shell {
+  background:
+    radial-gradient(700px 500px at 50% -10%, rgba(255, 255, 255, 0.62), transparent 70%),
+    transparent;
+}
+
+.demo-stage[data-device="mobile"] .device-shell {
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 24px 56px -24px rgba(36, 48, 61, 0.42),
+    0 2px 8px rgba(36, 48, 61, 0.08),
+    inset 0 1px rgba(255, 255, 255, 0.86);
+}
+
+@media (max-width: 700px) {
+  .demo-controls {
+    padding: 4px;
+  }
+}

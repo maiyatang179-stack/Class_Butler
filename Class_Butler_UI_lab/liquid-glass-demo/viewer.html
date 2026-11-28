@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>液态玻璃 UI 演示 · 班务助手</title>
+  <link rel="stylesheet" href="/__demo_viewer__/viewer.css">
+</head>
+<body>
+  <header class="demo-bar">
+    <div class="demo-title">
+      <span class="demo-mark" aria-hidden="true">班</span>
+      <span class="demo-heading"><strong>液态玻璃 UI 演示</strong><small>独立查看器 · 原业务实时运行</small></span>
+    </div>
+    <div class="demo-controls" aria-label="演示查看器控制">
+      <label class="control-field" for="role-select"><span>演示角色</span>
+        <select id="role-select" aria-label="切换演示角色">
+          <option value="teacher">老师</option>
+          <option value="monitor">学委</option>
+          <option value="student">学生</option>
+          <option value="admin">管理员</option>
+        </select>
+      </label>
+      <div class="segmented" role="group" aria-label="预览设备">
+        <button type="button" id="desktop-mode" aria-pressed="true">桌面</button>
+        <button type="button" id="mobile-mode" aria-pressed="false">手机</button>
+      </div>
+      <label class="motion-control" for="motion-toggle">
+        <input type="checkbox" id="motion-toggle" checked>
+        <span>装饰动效</span>
+      </label>
+      <button type="button" class="replay-button" id="replay-motion">重播</button>
+    </div>
+    <span class="demo-status" id="demo-status" role="status">正在连接隔离实例…</span>
+  </header>
+  <main class="demo-stage" id="demo-stage" data-device="desktop">
+    <section class="device-shell" aria-label="班务助手预览">
+      <iframe id="demo-frame" title="班务助手液态玻璃实时演示" src="about:blank"></iframe>
+    </section>
+  </main>
+  <script src="/__demo_viewer__/viewer.js"></script>
+</body>
+</html>

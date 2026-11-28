@@ -1,0 +1,2 @@
+{% extends "console/chat_shell.html" %}
+{% block pane %}<section class="workspace-pane"><div class="thread-head"><h2>{{ workspace_label }}</h2>{% if classroom %}<span class="section-meta">{{ classroom.name }}</span>{% endif %}</div><div class="workspace-scroll">{% block content %}{% endblock %}</div></section>{% endblock %}

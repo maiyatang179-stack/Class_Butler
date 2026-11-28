@@ -1,0 +1,14 @@
+{% extends "console/login_base.html" %}
+{% block title %}登录 - 班务助手{% endblock %}
+{% block content %}
+<div class="card" style="max-width:380px;margin:60px auto">
+  <h2>登录班务助手</h2>
+  {% if error %}<div class="error-box">{{ error }}</div>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <p><input name="username" aria-label="账号" autocomplete="username" placeholder="账号" style="width:100%;padding:8px" required></p>
+    <p><input name="password" type="password" aria-label="密码" autocomplete="current-password" placeholder="密码" style="width:100%;padding:8px" required></p>
+    <button class="btn" style="width:100%;padding:9px">登录</button>
+  </form>
+</div>
+{% endblock %}

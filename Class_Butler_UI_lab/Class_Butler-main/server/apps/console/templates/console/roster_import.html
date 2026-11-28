@@ -1,0 +1,38 @@
+{% extends "console/base.html" %}
+{% block title %}导入名册 - {{ classroom.name }}{% endblock %}
+{% block content %}
+<h1>{{ classroom.name }} · 导入名册</h1>
+{% if committed %}
+<div class="card"><strong>名册已提交生效。</strong> <a class="btn btn-light" href="{% url 'console-roster' classroom.id %}">返回名册</a></div>
+{% endif %}
+{% if errors %}
+<div class="error-box">
+  <strong>预览发现 {{ errors|length }} 个问题（未落库）：</strong>
+  <ul>{% for e in errors %}<li>第 {{ e.line }} 行：{{ e.problem }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if preview %}
+<div class="card">
+  <h3>预览（{{ preview|length }} 行）</h3>
+  <table>
+    <tr><th>行号</th><th>学号</th><th>姓名</th><th>小组</th></tr>
+    {% for r in preview %}<tr><td>{{ r.line }}</td><td>{{ r.student_no }}</td><td>{{ r.name }}</td><td>{{ r.group }}</td></tr>{% endfor %}
+  </table>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <input type="hidden" name="confirm" value="1">
+    <p><input type="file" name="csv_file" required></p>
+    <button class="btn">确认提交</button>
+  </form>
+</div>
+{% else %}
+<div class="card">
+  <p class="muted">CSV 要求：UTF-8 编码，首行为 <code>student_no,name,group</code>（兼容旧版第三列表头）；学号按字符串读取保留前导零；重复学号、空学号、未知组会在预览阶段逐行列出。</p>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <p><input type="file" name="csv_file" required></p>
+    <button class="btn">预览校验</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

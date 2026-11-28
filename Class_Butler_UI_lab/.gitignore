@@ -1,0 +1,14 @@
+public_instance/
+backups/
+.verify/
+test_instance/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.sqlite3
+演示账号.txt
+**/.env
+**/.env.*
+**/.ruff_cache/
+**/.pytest_cache/
+**/*.log

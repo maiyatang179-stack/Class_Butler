@@ -1,0 +1,78 @@
+{% extends "console/base.html" %}
+{% block title %}{{ notice.short_code }} - 通知详情{% endblock %}
+{% block content %}
+<h1>{{ classroom.name }} · {{ notice.short_code }}
+  <span class="tag {% if notice.status == 'active' %}tag-ok{% elif notice.status == 'cancelled' %}tag-bad{% else %}tag-warn{% endif %}">{{ notice.get_status_display }}</span>
+</h1>
+<p class="muted">当前版本 r{{ notice.current_revision }} · 进度：完成 {{ counts.done }} / 已确认 {{ counts.acked }} / 未确认 {{ counts.pending }}（应收 {{ counts.expected }}）</p>
+
+{% if notice.chatmessage %}<p class="muted">{{ notice.chatmessage.draft.source }}</p><p><a href="{% url 'class-chat' classroom.id %}?at={{ notice.chatmessage.pk }}#m{{ notice.chatmessage.pk }}">返回群内原通知</a></p>{% endif %}
+{% if can_remind or can_manage %}
+<div class="card">
+  <h3>操作</h3>
+  {% if can_manage and new_member_count %}<form method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">{% csrf_token %}<input type="hidden" name="action" value="add_recipients"><button class="btn">补发给 {{ new_member_count }} 位新同学</button></form>{% endif %}
+  {% if can_manage %}
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="revise">
+    <input type="hidden" name="expected_revision" value="{{ notice.current_revision }}">
+    <input name="due_at" type="datetime-local">
+    <input name="title" placeholder="新标题（可选）">
+    <button class="btn">修订</button>
+  </form>
+  {% endif %}
+  {% if can_remind %}
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="remind">
+    <button class="btn" onclick="return confirm('将向全部未完成学生发送催办，确认？')">催办</button>
+  </form>
+  {% endif %}
+  {% if can_manage %}
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+    {% csrf_token %}<input type="hidden" name="action" value="close"><button class="btn btn-light">归档</button>
+  </form>
+  <form class="inline" method="post" action="{% url 'console-notice-action' classroom.id notice.short_code %}">
+    {% csrf_token %}<input type="hidden" name="action" value="cancel"><button class="btn btn-danger">取消</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>版本历史</h3>
+  <table>
+    <tr><th>版本</th><th>标题</th><th>截止时间</th><th>提醒时间</th><th>修订原因</th></tr>
+    {% for r in revisions %}
+    <tr><td>r{{ r.revision }}</td><td>{{ r.title }}</td><td>{{ r.due_at|default:"—" }}</td><td>{{ r.remind_at|default:"—" }}</td><td>{{ r.revision_reason }}{% if r.group_plan %} · {{ r.group_plan.title }}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="card">
+  <h3>应收列表</h3>
+  <table>
+    <tr><th>学号</th><th>姓名</th><th>状态</th><th>确认时间</th><th>完成时间</th>{% if can_manage %}<th>人工更正</th>{% endif %}</tr>
+    {% for a in assignments %}
+    <tr>
+      <td>{{ a.assignment.student.student_no }}</td>
+      <td>{{ a.assignment.student.name }}</td>
+      <td><span class="tag {% if a.status == '自报完成' %}tag-ok{% elif a.status == '已确认待完成' %}tag-warn{% else %}tag-bad{% endif %}">{{ a.status }}</span></td>
+      <td>{{ a.assignment.ack_at|default:"—" }}</td>
+      <td>{{ a.assignment.done_at|default:"—" }}</td>
+      {% if can_manage %}
+      <td>
+        <form class="inline" method="post" action="{% url 'console-manual-mark' classroom.id notice.short_code %}">
+          {% csrf_token %}
+          <input type="hidden" name="assignment_id" value="{{ a.assignment.id }}">
+          <select name="mark"><option value="done">完成</option><option value="ack">确认</option><option value="reset">重置</option></select>
+          <button class="btn btn-light">更正</button>
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="muted">展示学生姓名与学号，不展示联系人标识。</p>
+</div>
+{% endblock %}

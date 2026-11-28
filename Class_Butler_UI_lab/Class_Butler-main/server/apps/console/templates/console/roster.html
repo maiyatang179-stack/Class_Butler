@@ -1,0 +1,22 @@
+{% extends "console/base.html" %}
+{% block title %}{{ classroom.name }} - 班级与名册{% endblock %}
+{% block content %}
+<h1>{{ classroom.name }} · 班级与名册</h1>
+{% if can_manage %}
+<p>
+  <a class="btn" href="{% url 'console-roster-import' classroom.id %}">导入名册 CSV</a>
+</p>
+{% endif %}
+<div class="card">
+  <h3>名册（{{ memberships|length }} 人）</h3>
+  <table>
+    <tr><th>学号</th><th>姓名</th><th>教学小组</th><th>网站账号</th></tr>
+    {% for m in memberships %}
+    <tr>
+      <td>{{ m.student.student_no }}</td><td>{{ m.student.name }}</td><td>{{ m.team_name }}</td>
+      <td>{{ m.student.web_user.username|default:"待管理员关联" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

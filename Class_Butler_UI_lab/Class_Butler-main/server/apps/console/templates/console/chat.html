@@ -1,0 +1,10 @@
+{% extends "console/chat_shell.html" %}{% block pane %}
+<section class="conversation">
+<div class="thread-head"><a class="back" href="{% url 'chat-list' %}" aria-label="返回群聊列表">‹</a><h2>{{ classroom.name }}</h2>
+<a href="{% url 'class-groups' classroom.pk %}">分组</a>{% if manager %}<a href="{% url 'console-notices' classroom.pk %}">群通知</a>{% else %}<a href="{% url 'my-tasks' %}">我的待办</a>{% endif %}</div>
+<div id="history" tabindex="0" aria-label="聊天记录"><div id="feed">{% include "console/feed.html" %}</div></div>
+<div class="composer">{% if assistant_hint %}<p class="assistant-status" role="status">发布通知请到<a href="{% url 'assistant-chat' %}">「助手」</a>。</p>{% endif %}<button type="button" id="new-msg" hidden>有新消息 ↓</button>
+<form method="post" id="compose">{% csrf_token %}<input type="hidden" name="request_id" value="{{ request_id }}">
+<textarea id="chat-text" name="text" aria-label="群消息" placeholder="发送消息…" rows="2" maxlength="4000" required></textarea>
+<div class="sendbar"><small>Enter 发送 · Shift + Enter 换行</small><button class="send">发送</button></div></form></div></section>
+<script>{% include "console/chat.js" %}</script>{% endblock %}

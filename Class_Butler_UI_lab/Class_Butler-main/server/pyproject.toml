@@ -1,0 +1,90 @@
+[project]
+name = "class-notice-server"
+version = "0.1.0"
+description = "班务助手服务端：Django 模块化单体（网站、业务服务、任务执行器）"
+requires-python = ">=3.12"
+dependencies = [
+    "django>=5.2,<5.3",
+    "psycopg[binary]>=3.2",
+    "pydantic>=2.7",
+    "httpx>=0.27",
+    "pywebpush>=2.5,<3",
+    "python-dotenv>=1,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-django>=4.8",
+    "ruff>=0.5",
+    "import-linter>=2.0",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings_test"
+python_files = ["test_*.py"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.importlinter]
+root_packages = ["apps", "config"]
+
+[[tool.importlinter.contracts]]
+name = "roster 不依赖下游业务 app"
+type = "forbidden"
+source_modules = ["apps.roster"]
+forbidden_modules = [
+    "apps.notices",
+    "apps.delivery",
+    "apps.interpretation",
+    "apps.workflows",
+    "apps.chat",
+    "apps.console",
+]
+
+[[tool.importlinter.contracts]]
+name = "notices 不依赖投递与解析"
+type = "forbidden"
+source_modules = ["apps.notices"]
+forbidden_modules = [
+    "apps.delivery",
+    "apps.interpretation",
+    "apps.workflows",
+    "apps.chat",
+    "apps.console",
+]
+
+[[tool.importlinter.contracts]]
+name = "interpretation 不依赖业务 app"
+type = "forbidden"
+source_modules = ["apps.interpretation"]
+forbidden_modules = [
+    "apps.roster",
+    "apps.notices",
+    "apps.delivery",
+    "apps.workflows",
+    "apps.console",
+]
+
+[[tool.importlinter.contracts]]
+name = "console 只调 workflows 与 roster 查询"
+type = "forbidden"
+# 入口通过 workflows 访问业务域；禁止入口直接越层导入。
+allow_indirect_imports = true
+source_modules = ["apps.console"]
+forbidden_modules = [
+    "apps.notices",
+    "apps.delivery",
+    "apps.interpretation",
+]
+
+[[tool.importlinter.contracts]]
+name = "workflows 不依赖入口层"
+type = "forbidden"
+source_modules = ["apps.workflows"]
+forbidden_modules = ["apps.console"]
+[[tool.importlinter.contracts]]
+name = "chat 不依赖编排与入口"
+type = "forbidden"
+source_modules = ["apps.chat"]
+forbidden_modules = ["apps.workflows", "apps.console"]

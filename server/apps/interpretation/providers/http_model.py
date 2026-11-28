@@ -5,7 +5,9 @@ API Key 只在服务器环境变量；提供商支持结构化输出时传 JSON 
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from django.conf import settings
@@ -20,10 +22,27 @@ from apps.interpretation.schemas import (
 )
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "extract_zh_v2.txt"
+WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
 def load_prompt() -> str:
     return PROMPT_PATH.read_text(encoding="utf-8")
+
+
+def local_time(request: ExtractRequest) -> datetime:
+    """把发送时间换成班级所在时区的本地时间，再交给模型。
+
+    sent_at 通常来自 timezone.now()（UTC）；直接发 UTC 时，北京时间 0～8 点
+    模型会以为“今天”还是前一天，“明天/今天/后天”都会早一天。时区名无效时
+    退回原值。
+    """
+    try:
+        tz = ZoneInfo(request.timezone)
+    except (ZoneInfoNotFoundError, ValueError, TypeError, OSError):
+        return request.sent_at
+    if request.sent_at.tzinfo is None:
+        return request.sent_at.replace(tzinfo=tz)
+    return request.sent_at.astimezone(tz)
 
 
 class HttpModelProvider(ModelProvider):
@@ -36,6 +55,7 @@ class HttpModelProvider(ModelProvider):
         self.prompt = prompt or load_prompt()
 
     def extract(self, request: ExtractRequest) -> ExtractResult:
+        local_sent = local_time(request)
         payload = {
             "model": self.model,
             "messages": [
@@ -45,7 +65,8 @@ class HttpModelProvider(ModelProvider):
                     "content": json.dumps(
                         {
                             "text": request.text,
-                            "sent_at": request.sent_at.isoformat(),
+                            "sent_at": local_sent.isoformat(),
+                            "weekday": WEEKDAYS[local_sent.weekday()],
                             "timezone": request.timezone,
                             "known_groups": request.known_groups,
                         },

@@ -77,6 +77,7 @@
 <form method="post" id="compose" action="{% url 'assistant-chat' %}">{% csrf_token %}
 <input type="hidden" name="action" value="text"><input type="hidden" name="request_id" value="{{ request_id }}">
 <textarea id="chat-text" name="text" aria-label="发给班务助手" placeholder="{% if classroom %}输入要发的通知…{% else %}先选择班级{% endif %}" rows="2" maxlength="4000" required></textarea>
+{% if deep_thinking_on and ai_ready and classroom and not draft.template and not draft.asking %}<p class="thinking-wait" id="thinking-wait" role="status" hidden>正在深度思考，大约需要 10～30 秒…</p>{% endif %}
 <div class="sendbar"><small>Enter 发送</small><button class="send" type="submit">发送</button></div>
 </form></div></section>
 <script>
@@ -90,6 +91,19 @@
   {% if draft.template or draft.slots %}if(!confirm('切换班级将放弃当前未完成的草稿，确定切换？')){this.form.reset();this.blur();return;}{% endif %}
   this.form.submit();
  });
+ // 深度思考开启时，发出一句话要等模型返回：先显示等待提示，页面更新后提示随新内容一起消失
+ // 请求结束（成功局部刷新、失败或超时）都要收起提示；已有请求在途时不显示
+ document.addEventListener('submit',e=>{
+  if(e.target.id!=='compose')return;
+  const wait=document.getElementById('thinking-wait');
+  if(!wait||document.documentElement.dataset.uiUpdating||!e.target.querySelector('textarea[name=text]')?.value.trim())return;
+  wait.hidden=false;
+  let started=false;
+  const hide=()=>{const w=document.getElementById('thinking-wait');if(w)w.hidden=true;watch.disconnect();clearTimeout(timer);};
+  const watch=new MutationObserver(()=>{if(document.documentElement.dataset.uiUpdating)started=true;else if(started)hide();});
+  watch.observe(document.documentElement,{attributes:true,attributeFilter:['data-ui-updating']});
+  const timer=setTimeout(hide,150000);
+ },true);
  const restart=document.getElementById('restart-btn');
  if(restart) restart.addEventListener('click',e=>{
   if(!confirm('放弃当前草稿，重新开始？')) e.preventDefault();

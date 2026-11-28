@@ -604,6 +604,24 @@ def choose_template(draft: AssistantDraft, key: str, now: datetime | None = None
 STALE_CHOICE_MESSAGE = "这个选项已过期，请看最下面的问题"
 
 
+def choice_target(user) -> AssistantDraft:
+    """快捷选项要交给哪份草稿（页面层统一从这里取，不要直接用 start_or_resume）。
+
+    有进行中的草稿就用它；没有时，如果最近一份草稿刚发布完、队列里还有
+    事项（多事项逐件发布），“继续下一项/不用了”挂在它的发布结果上，要交给
+    这份已发布的草稿；都不是才新建（start_or_resume）。
+    """
+    open_draft = AssistantDraft.objects.filter(
+        user=user, status__in=[AssistantDraft.STATUS_COLLECTING, AssistantDraft.STATUS_CONFIRMING]
+    ).first()
+    if open_draft is not None:
+        return open_draft
+    latest = AssistantDraft.objects.filter(user=user).order_by("-pk").first()
+    if latest is not None and latest.status == AssistantDraft.STATUS_PUBLISHED and latest.queue:
+        return latest
+    return start_or_resume(user)
+
+
 def answer_choice(draft: AssistantDraft, value: str, now: datetime | None = None) -> AssistantDraft:
     """处理快捷选项点击：value 必须是当前追问那条消息的选项之一。
 

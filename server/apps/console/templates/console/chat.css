@@ -93,6 +93,8 @@ body{font-size:16px;background:#f4f4f4}
 .thinking-btn[aria-pressed="false"]{background:#f1f1f1;border-color:#c9cdc9;color:#657269}
 .ai-hint{font-size:12px;color:#7a5b33;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ai-hint a{color:#377459;font-size:12px}
+.thinking-wait{margin:4px 0 0;font-size:13px;color:#5a4a8a}
+.thinking-wait[hidden]{display:none}
 .thinking-btn .short{display:none}
  @media(max-width:700px){
   .template-row{padding:2px 0 6px}

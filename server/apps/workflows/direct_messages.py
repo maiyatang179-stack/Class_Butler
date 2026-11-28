@@ -65,6 +65,8 @@ def _revision_text(notice) -> str:
         parts.append(f"链接：{details['link']}")
     if details.get("submit_method"):
         parts.append(f"提交方式：{details['submit_method']}")
+    for point in details.get("highlights") or []:
+        parts.append(f"· {point}")
     by_text = publish_by_text(notice)
     if by_text:
         parts.append(by_text)

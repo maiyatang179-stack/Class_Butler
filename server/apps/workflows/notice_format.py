@@ -18,6 +18,11 @@ _MENTION_RE = re.compile(r"^@\S+(\s+|$)")
 _HEAD_RE = re.compile(r"^(紧急)?(重要通知|通知|公告|提醒)\s*([:：]\s*|$)")
 _GREETING_RE = re.compile(r"^(各位|亲爱的|同学们|大家好|Hi|hi|您好|你好)")
 _SENTENCE_END = "。！!；;？?"
+_DIGITS_RE = re.compile(r"\d+")
+_URL_RE = re.compile(r"https?://[^\s，,。；;)）]+")
+_CN_DIGITS = "零一二三四五六七八九"
+HIGHLIGHT_MAX_LINES = 6
+HIGHLIGHT_MAX_CHARS = 60
 
 
 def is_long_text(text: str) -> bool:
@@ -74,3 +79,29 @@ def short_title(text: str) -> str:
         if not _GREETING_RE.match(line):
             return _clip(line)
     return _clip(candidates[0]) if candidates else ""
+
+
+def grounded_highlights(lines, source: str) -> list[str]:
+    """第 16 批：只保留“有据可查”的要点。
+
+    每行里的数字都要在原文里出现（个位数也可以对应原文里的“一”“二”等），
+    链接也必须是原文里的；超长、重复的行丢掉，最多保留 6 行。
+    模型把“周三”写成“星期三”这类改写可以接受，但不能凭空多出日期、人数或链接。
+    """
+    out: list[str] = []
+    for raw in lines or []:
+        line = " ".join(str(raw).split()).strip(" ·•-—")
+        if not line or len(line) > HIGHLIGHT_MAX_CHARS or line in out:
+            continue
+        if any(url not in source for url in _URL_RE.findall(line)):
+            continue
+        digits_ok = all(
+            run in source or (len(run) == 1 and _CN_DIGITS[int(run)] in source)
+            for run in _DIGITS_RE.findall(line)
+        )
+        if not digits_ok:
+            continue
+        out.append(line)
+        if len(out) >= HIGHLIGHT_MAX_LINES:
+            break
+    return out

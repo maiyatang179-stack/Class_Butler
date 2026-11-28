@@ -115,3 +115,5 @@ body{font-size:16px;background:#f4f4f4}
 .notice-full summary{cursor:pointer;color:#377459}
 .notice-body{white-space:pre-line;overflow-wrap:anywhere;line-height:1.65;color:#38423c;background:#f6f8f6;border-radius:6px;padding:10px 12px;margin-top:6px;max-height:60vh;overflow-y:auto}
 .notice-card h3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.nf-points{margin:2px 0 6px;padding-left:18px;font-size:13px;color:#38423c;line-height:1.6}
+.nf-points li{margin:0 0 2px;overflow-wrap:anywhere}

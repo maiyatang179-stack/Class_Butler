@@ -36,6 +36,8 @@ urlpatterns = [
     path("classes/<uuid:class_id>/roster/", views.roster_page, name="console-roster"),
     path("classes/<uuid:class_id>/roster/import/", views.roster_import, name="console-roster-import"),
     path("classes/<uuid:class_id>/roster/accounts/", class_admin.open_accounts, name="console-open-accounts"),
+    path("classes/<uuid:class_id>/roster/accounts/<uuid:student_id>/reset/", class_admin.reset_password,
+         name="console-reset-password"),
     path("classes/new/", class_admin.class_create, name="console-class-create"),
     path("classes/<uuid:class_id>/notices/", views.notices_list, name="console-notices"),
     path("classes/<uuid:class_id>/notices/<str:code>/", views.notice_detail, name="console-notice-detail"),

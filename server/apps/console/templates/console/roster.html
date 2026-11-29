@@ -16,11 +16,12 @@
 <div class="card">
   <h3>名册（{{ memberships|length }} 人）</h3>
   <table>
-    <tr><th>学号</th><th>姓名</th><th>教学小组</th><th>网站账号</th></tr>
+    <tr><th>学号</th><th>姓名</th><th>教学小组</th><th>网站账号</th>{% if can_manage %}<th></th>{% endif %}</tr>
     {% for m in memberships %}
     <tr>
       <td>{{ m.student.student_no }}</td><td>{{ m.student.name }}</td><td>{{ m.team_name }}</td>
       <td>{{ m.student.web_user.username|default:"未开通" }}</td>
+      {% if can_manage %}<td>{% if m.student.web_user %}<form method="post" enctype="multipart/form-data" class="inline reset-password-form" action="{% url 'console-reset-password' classroom.id m.student.pk %}">{% csrf_token %}<button class="btn btn-light" type="submit">重置密码</button></form>{% endif %}</td>{% endif %}
     </tr>
     {% endfor %}
   </table>
@@ -28,7 +29,13 @@
 <script>
 (function(){
  const form=document.getElementById('open-accounts-form');
- if(form) form.addEventListener('submit',e=>{if(!confirm('将为未开通的同学创建网站账号，并在下一页显示一次初始密码。确定开通？'))e.preventDefault();});
+ // 只提交一次：重复点击会让结果页被第二次请求覆盖，第一次生成的初始密码就看不到了
+ const once=(f,question)=>f.addEventListener('submit',e=>{
+  if(f.dataset.sent||!confirm(question)){e.preventDefault();return;}
+  f.dataset.sent='1';f.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-disabled','true');b.textContent='正在处理…';});
+ });
+ if(form) once(form,'将为未开通的同学创建网站账号，并在下一页显示一次初始密码。确定开通？');
+ document.querySelectorAll('.reset-password-form').forEach(f=>once(f,'将为这位同学生成新的登录密码，原密码立即失效。确定重置？'));
 })();
 </script>
 {% endblock %}

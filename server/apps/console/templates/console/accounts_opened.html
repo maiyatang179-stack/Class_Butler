@@ -1,11 +1,12 @@
 {% extends "console/base.html" %}
 {% block title %}开通账号 - {{ classroom.name }}{% endblock %}
-{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>开通账号</h2><span class="section-meta">{{ classroom.name }}</span>{% endblock %}{% block content %}
-<h1>{{ classroom.name }} · 开通账号</h1>
+{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>{% if mode == "reset" %}重置密码{% else %}开通账号{% endif %}</h2><span class="section-meta">{{ classroom.name }}</span>{% endblock %}{% block content %}
+<h1>{{ classroom.name }} · {% if mode == "reset" %}重置密码{% else %}开通账号{% endif %}</h1>
+{% if error %}<div class="error-box" role="alert"><strong>{{ error }}</strong></div>{% endif %}
 {% if report.opened %}
 <div class="error-box" role="alert"><strong>初始密码只显示这一次，离开或刷新本页后就看不到了。</strong>请现在下载或复制，发给对应同学；同学用学号和初始密码登录。</div>
 <div class="card">
-  <h3>已开通 {{ report.opened|length }} 个账号</h3>
+  <h3>{% if mode == "reset" %}已重置密码{% else %}已开通 {{ report.opened|length }} 个账号{% endif %}</h3>
   <p class="actions"><button class="btn" type="button" id="download-accounts">下载账号表（CSV）</button>
     <button class="btn btn-light" type="button" id="copy-accounts">复制全部</button></p>
   <table id="opened-accounts">
@@ -13,7 +14,7 @@
     {% for a in report.opened %}<tr><td>{{ a.student_no }}</td><td>{{ a.name }}</td><td>{{ a.username }}</td><td><code>{{ a.password }}</code></td></tr>{% endfor %}
   </table>
 </div>
-{% else %}
+{% elif not error %}
 <div class="card"><strong>没有新开通的账号。</strong>{% if not report.skipped %}本班在册同学都已经有网站账号了。{% endif %}</div>
 {% endif %}
 {% if report.skipped %}

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from django.contrib.auth import get_user_model
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, OperationalError, transaction
 
 from apps.roster.models import AuditEvent, ClassRole, Classroom, Membership, Student
 from apps.roster.services import create_classroom
@@ -26,6 +26,10 @@ PASSWORD_LENGTH = 10
 
 class ClassroomFormError(ValueError):
     """新建班级时填写有误，message 直接给用户看。"""
+
+
+class AccountError(ValueError):
+    """开通或重置账号没有完成，message 直接给用户看。"""
 
 
 @dataclass
@@ -65,18 +69,16 @@ def create_class_with_teacher(*, actor, name: str, prefix: str, teacher_username
             raise ClassroomFormError(f"没有找到账号 {teacher_username}，请先在后台建好老师账号，或留空以后再授权")
         if Student.objects.filter(web_user=teacher).exists():
             raise ClassroomFormError(f"账号 {teacher_username} 是学生账号，不能设为老师")
-    with transaction.atomic():
-        try:
-            classroom = create_classroom(name, prefix)
-        except ValueError as exc:  # 并发时前缀被抢先使用
-            raise ClassroomFormError(f"编号前缀 {prefix} 已被其他班级使用，请换一个") from exc
-        if teacher is not None:
-            ClassRole.objects.create(classroom=classroom, web_user=teacher, role=ClassRole.ROLE_TEACHER)
-        AuditEvent.objects.create(
-            actor=actor.get_username(), classroom=classroom, action="classroom.create_web",
-            object_ref=prefix,
-            summary=f"在网站新建班级「{name}」" + (f"，老师 {teacher_username}" if teacher else ""),
-        )
+    try:
+        with transaction.atomic():
+            classroom = create_classroom(
+                name, prefix, actor=actor.get_username(),
+                summary=f"在网站新建班级「{name}」" + (f"，老师 {teacher_username}" if teacher else ""),
+            )
+            if teacher is not None:
+                ClassRole.objects.create(classroom=classroom, web_user=teacher, role=ClassRole.ROLE_TEACHER)
+    except (ValueError, IntegrityError) as exc:  # 并发时前缀被抢先使用
+        raise ClassroomFormError(f"编号前缀 {prefix} 已被其他班级使用，请换一个") from exc
     return classroom
 
 
@@ -88,12 +90,16 @@ def generate_password() -> str:
             return password
 
 
-def students_without_account(classroom) -> int:
-    return Membership.objects.filter(classroom=classroom, active=True, student__web_user__isnull=True).count()
-
-
 def open_student_accounts(*, actor, classroom) -> AccountReport:
     """给本班还没有账号的在册同学开通账号（用户名 = 学号）。重复执行只处理新增的同学。"""
+    try:
+        return _open_student_accounts(actor, classroom)
+    except (IntegrityError, OperationalError) as exc:
+        # 多半是重复点击：另一次请求正在开通同一批同学。整批回滚，不会出现“建了账号却没人看到密码”
+        raise AccountError("有另一次开通正在进行，请稍后刷新名册查看；没拿到初始密码的同学可以点“重置密码”。") from exc
+
+
+def _open_student_accounts(actor, classroom) -> AccountReport:
     user_model = get_user_model()
     validate_username = UnicodeUsernameValidator()
     report = AccountReport()
@@ -133,3 +139,30 @@ def open_student_accounts(*, actor, classroom) -> AccountReport:
                 summary=f"开通学生账号 {len(report.opened)} 个，跳过 {len(report.skipped)} 个",
             )
     return report
+
+
+def reset_student_password(*, actor, classroom, student_id) -> OpenedAccount:
+    """重置本班在册同学的密码，返回新的初始密码（只显示一次）。
+
+    只能重置“纯学生账号”：账号挂着老师/学委角色、或是管理员、员工账号时拒绝，
+    避免老师借学生名册改掉别人的老师或管理员密码。
+    """
+    membership = (
+        Membership.objects.filter(classroom=classroom, active=True, student_id=student_id)
+        .select_related("student__web_user").first()
+    )
+    if membership is None or membership.student.web_user is None:
+        raise AccountError("这位同学不在本班名册里，或者还没有开通账号")
+    user = membership.student.web_user
+    if user.is_superuser or user.is_staff or ClassRole.objects.filter(web_user=user).exists():
+        raise AccountError("这个账号同时是老师、学委或管理员账号，请到后台修改密码")
+    password = generate_password()
+    with transaction.atomic():
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        AuditEvent.objects.create(
+            actor=actor.get_username(), classroom=classroom, action="roster.reset_password",
+            object_ref=membership.student.student_no,
+            summary=f"重置 {membership.student.student_no} 的登录密码",
+        )
+    return OpenedAccount(membership.student.student_no, membership.student.name, user.get_username(), password)

@@ -29,7 +29,8 @@ def test_admin_creates_class_with_teacher(client, admin_user, two_classes):
     assert classroom.name == "会计三班"
     assert ClassRole.objects.filter(classroom=classroom, web_user=two_classes.user_b,
                                     role=ClassRole.ROLE_TEACHER).exists()
-    assert AuditEvent.objects.filter(action="classroom.create_web", classroom=classroom).exists()
+    audit = AuditEvent.objects.get(action="classroom.create", classroom=classroom)
+    assert audit.actor == "root_admin" and "老师 owner_b" in audit.summary, "只记一条，带上操作人"
     page = client.get(resp.url).content.decode()
     assert "班级已创建" in page
 
@@ -137,3 +138,66 @@ def test_open_accounts_permissions(client, two_classes):
     client.force_login(two_classes.user_a)
     assert client.get(reverse("console-open-accounts", args=[classroom.pk])).status_code == 405
     assert get_user_model().objects.filter(student_profile__isnull=False).count() == 0
+
+
+# ---------- 重置密码、重复提交 ----------
+
+def _reset(client, classroom, student):
+    return client.post(reverse("console-reset-password", args=[classroom.pk, student.pk]))
+
+
+def test_reset_password_shows_new_password_once(client, two_classes):
+    classroom = two_classes.class_a
+    client.force_login(two_classes.user_a)
+    _open(client, classroom)
+    member = Membership.objects.filter(classroom=classroom, student__web_user__isnull=False).select_related("student__web_user").first()
+    roster = client.get(reverse("console-roster", args=[classroom.pk])).content.decode()
+    assert "重置密码" in roster
+    resp = _reset(client, classroom, member.student)
+    assert resp.status_code == 200 and resp["Cache-Control"] == "no-store"
+    html = resp.content.decode()
+    username = member.student.web_user.username
+    password = html.split(f"<td>{username}</td><td><code>")[1].split("</code>")[0]
+    client.logout()
+    assert client.login(username=username, password=password)
+    assert AuditEvent.objects.filter(action="roster.reset_password", object_ref=member.student.student_no).exists()
+
+
+def test_reset_refuses_staff_like_accounts(client, two_classes, django_user_model):
+    classroom = two_classes.class_a
+    member = Membership.objects.filter(classroom=classroom, student__web_user__isnull=True).select_related("student").first()
+    member.student.web_user = two_classes.user_b  # 一个老师账号被挂在学生上
+    member.student.save(update_fields=["web_user"])
+    client.force_login(two_classes.user_a)
+    html = _reset(client, classroom, member.student).content.decode()
+    assert "请到后台修改密码" in html
+    two_classes.user_b.refresh_from_db()
+    assert two_classes.user_b.check_password("pw"), "老师账号的密码不能被改"
+
+
+def test_reset_other_class_student_rejected(client, two_classes):
+    only_b = Membership.objects.filter(classroom=two_classes.class_b).exclude(
+        student__in=Membership.objects.filter(classroom=two_classes.class_a).values("student")).first()
+    client.force_login(two_classes.user_a)
+    html = _reset(client, two_classes.class_a, only_b.student).content.decode()
+    assert "不在本班名册" in html
+    client.force_login(two_classes.teacher_a)  # 学委
+    assert _reset(client, two_classes.class_a, only_b.student).status_code == 404
+
+
+def test_open_conflict_rolls_back_with_message(client, two_classes, monkeypatch):
+    from django.db import OperationalError
+
+    def boom(actor, classroom):
+        raise OperationalError("database is locked")
+
+    monkeypatch.setattr("apps.roster.accounts._open_student_accounts", boom)
+    client.force_login(two_classes.user_a)
+    html = _open(client, two_classes.class_a).content.decode()
+    assert "有另一次开通正在进行" in html and "没有新开通的账号" not in html
+
+
+def test_roster_submit_only_once_script(client, two_classes):
+    client.force_login(two_classes.user_a)
+    html = client.get(reverse("console-roster", args=[two_classes.class_a.pk])).content.decode()
+    assert "f.dataset.sent" in html, "开通和重置按钮只提交一次"

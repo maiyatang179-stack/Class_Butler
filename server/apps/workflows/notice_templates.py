@@ -232,6 +232,36 @@ def due_at_choices(now: datetime, tz_name: str) -> list[tuple[str, datetime]]:
     return [(label_for(day), at_18(day)) for day in days]
 
 
+# 第 17 批：线上完成的事（学习通考试、问卷、网课）不是“到场”类通知
+ONLINE_WORDS = ("学习通", "超星", "线上", "网上", "在线", "问卷星", "小程序", "慕课", "MOOC", "雨课堂",
+                "钉钉", "腾讯会议", "网课")
+IN_PERSON_TEMPLATES = ("gathering", "exam")
+LOCATION_MAX_CHARS = 20
+
+
+def is_online(text: str) -> bool:
+    return any(word in (text or "") for word in ONLINE_WORDS)
+
+
+def plausible_location(value: str | None) -> bool:
+    """像不像一个实际地点：不超过 20 字、不是线上平台、不含句读和百分号。
+
+    例如“J5-104报告厅”“珠海校区图书馆8楼报告厅”可以；
+    “学习通上观看学习视频的进度达到70%可开始期末”不是地点。
+    """
+    value = (value or "").strip()
+    if not value or len(value) > LOCATION_MAX_CHARS or is_online(value):
+        return False
+    return not any(ch in value for ch in "，,。；;%％")
+
+
+def online_adjusted(template: str, text: str, has_place: bool) -> str:
+    """集合/考试类模板遇到线上完成、又没有实际地点的通知，改成“交作业”类（按截止时间完成）。"""
+    if template in IN_PERSON_TEMPLATES and not has_place and is_online(text):
+        return "homework"
+    return template
+
+
 def guess_template(text: str) -> str:
     """未选模板时按关键词猜模板，猜不出用 other。"""
     for key, words in KEYWORD_RULES:

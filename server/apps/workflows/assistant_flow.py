@@ -40,6 +40,8 @@ from apps.workflows.notice_templates import (
     field_of,
     guess_template,
     next_missing,
+    online_adjusted,
+    plausible_location,
     remind_text,
     time_label,
     with_defaults,
@@ -67,7 +69,7 @@ _BEFORE = r"\s*(?:截止前|截止到|截止|之前|以前|前)?\s*(?:截止)?"
 _LEADING = r"(?:截止到|截止)?"
 
 _ABS_RE = re.compile(
-    r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
+    r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
 )
 _REL_RE = re.compile(
     r"(今天|今晚|明天|明晚|明日|后天)\s*" + _MERIDIEM + r"?\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE
@@ -77,7 +79,7 @@ _WEEK_RE = re.compile(
 )
 _TIME_ONLY_MER_RE = re.compile(_MERIDIEM + r"\s*(\d{1,2})[:：点]" + _MINUTE + _BEFORE)
 _TIME_ONLY_RE = re.compile(r"(?<![\u4e00-\u9fa5])(\d{1,2})[:：点]" + _MINUTE + r"\s*" + _BEFORE)
-_ABS_DATE_RE = re.compile(_LEADING + r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*" + _BEFORE)
+_ABS_DATE_RE = re.compile(_LEADING + r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]\s*" + _BEFORE)
 _REL_DATE_RE = re.compile(_LEADING + r"(今天|今晚|明天|明晚|明日|后天)" + _BEFORE)
 _WEEK_DATE_RE = re.compile(_LEADING + r"(下)?(本|这)?周([一二三四五六日天])" + _BEFORE)
 DATE_ONLY_PATTERNS = (_ABS_DATE_RE, _REL_DATE_RE, _WEEK_DATE_RE)
@@ -275,10 +277,22 @@ def _date_only(text: str, local_now: datetime, now: datetime) -> tuple[datetime 
     return None, False
 
 
+_PLACE_LABEL_RE = re.compile(r"(?:地点|地址|考场|集合地点|活动地点)\s*[:：]\s*([^\s，,。；;]{1,20})")
+
+
+def _place_in_text(text: str) -> bool:
+    """原文里有没有实际地点：“到X集合”式或“地点：X”式（第 17 批，判断是否线上任务用）。"""
+    if extract_location(text):
+        return True
+    match = _PLACE_LABEL_RE.search(text)
+    return bool(match and plausible_location(match.group(1)))
+
+
 def extract_location(text: str) -> str:
-    """提取“到教1-222集合”式地点短语；提不出返回空串。"""
+    """提取“到教1-222集合”式地点短语；提不出或不像实际地点（第 17 批）时返回空串。"""
     match = _LOCATION_RE.search(text)
-    return match.group(1).strip() if match else ""
+    value = match.group(1).strip() if match else ""
+    return value if plausible_location(value) else ""
 
 
 def extract_title(text: str) -> str:
@@ -870,6 +884,7 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
             continue
         if item.location and item.location not in text:
             continue
+        location = item.location if plausible_location(item.location) else None
         remind = item.remind_before_minutes
         if remind is not None and item.due_at is not None:
             if (item.due_at - timedelta(minutes=remind)) <= now:
@@ -879,7 +894,7 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
             "due_at": item.due_at,
             "remind_before": remind,
             "submit_method": item.submission_method,
-            "location": item.location,
+            "location": location,
             "template": item.template if item.template in TEMPLATES else None,
             "materials": item.materials or None,
             "link": item.link if item.link and item.link in text else None,
@@ -1016,6 +1031,7 @@ def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDra
     template = entry.get("template")
     if template not in TEMPLATES:
         template = guess_template(entry.get("title") or "")
+    template = online_adjusted(template, " ".join(str(v) for v in entry.values()), bool(entry.get("location")))
     new_draft = AssistantDraft.objects.create(
         user=old.user, classroom=old.classroom, template=template,
         slots=slots, queue=queue[1:],
@@ -1083,6 +1099,10 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
             key = ai_template
         else:
             key = guess_template(multi_first_title or text)
+        has_place = _place_in_text(text) or any(item.get("location") for item in (ai_items or [])[:1])
+        # 多事项时只看第 1 项自己的标题，免得别的事项里的“学习通”把线下考试改掉
+        online_text = multi_first_title or text
+        key = online_adjusted(key, online_text, has_place)
         draft.template = key
         draft.save(update_fields=["template", "updated_at"])
         _say(draft, AssistantTurn.ROLE_ASSISTANT, f"看起来是「{TEMPLATES[key].label}」，按这个模板继续。")

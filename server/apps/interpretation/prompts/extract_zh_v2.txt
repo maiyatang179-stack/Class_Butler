@@ -16,7 +16,7 @@
 
 1. publish —— 创建一个或多个通知。items 数组每项包含：
    - title：事项标题，包含动词，不超过 20 个字（如"提交实训报告""报名世界艾滋病日讲座"）。老师粘贴整篇长通知时，要概括成一个短标题，绝不能把原文整段放进 title
-   - template：通知类型，只能取 homework（交作业/提交）、gathering（集合/活动/开会/讲座到场）、materials（收材料/缴费）、signup（报名/问卷/填表）、exam（考试）、other（其他）之一
+   - template：通知类型，只能取 homework（交作业/提交/在线上按时完成的事）、gathering（集合/活动/开会/讲座，需要到场）、materials（收材料/缴费）、signup（报名/问卷/填表）、exam（线下考试，有考场）、other（其他）之一。在学习通等线上平台完成的考试、网课、测验按 homework 处理
    - materials：要带或要交的材料、金额（原文未提则填 null）
    - link：报名链接或问卷地址（原文未提则填 null；必须是原文子串）
    - highlights：通知的其他要点，3～6 行，每行写成“标签：内容”，不超过 40 字，例如“活动时间：12月2日（周三）15:00-16:30”“招募人数：30人”“说明：提供公假，完整参加赋思想政治分1分”。
@@ -27,7 +27,7 @@
    - due_at：截止时间，RFC 3339 格式，含时区偏移
    - remind_before_minutes：提前提醒的分钟数（原文未提则填 null）
    - submission_method：提交方式（原文未提则填 null）
-   - location：地点（原文未提则填 null；必须是原文子串）
+   - location：实际到场的地点，如教室、报告厅、操场（原文未提则填 null；必须是原文子串，不超过 15 字）。学习通、问卷星、腾讯会议等线上平台不是地点，写进 submission_method
    - evidence：原文中支持该事项的子串，必须逐字摘自原文
 2. revise —— 修改已有通知。target_hint 为目标事项的标题关键词；changes 只包含原文明确给出的变更字段（due_at / remind_before_minutes / title），未提及的字段不要输出。
 3. cancel —— 取消已有通知。target_hint 为目标事项的标题关键词。

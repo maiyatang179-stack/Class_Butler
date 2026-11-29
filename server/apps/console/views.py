@@ -120,6 +120,8 @@ def roster_page(request, class_id):
             "classroom": classroom,
             "memberships": memberships,
             "can_manage": can_manage_class(request.user, classroom),
+            "without_account": sum(1 for m in memberships if m.student.web_user_id is None),
+            "created": request.GET.get("created") == "1",
             "back_url": classes_home(request.user),
             "back_label": classes_home_label(request.user),
         },

@@ -1,7 +1,7 @@
 {% extends "console/base.html" %}{% block content %}
 <h1>我管理的班级</h1>
 {% if is_admin %}
-<p class="actions"><a class="btn" href="{% url 'ai-settings' %}">AI 设置</a></p>
+<p class="actions"><a class="btn" href="{% url 'console-class-create' %}">新建班级</a> <a class="btn btn-light" href="{% url 'ai-settings' %}">AI 设置</a></p>
 {% endif %}
 <div class="grid">{% for c in classes %}<article class="card"><h2>{{ c.name }}</h2>
 <p>{{ c.open_tasks }} 项学生待办尚未完成</p><div class="actions"><a class="btn" href="{% url 'class-chat' c.id %}">进入群聊</a>

@@ -85,7 +85,8 @@ def departments_home(request):
         row = rows.get(str(classroom.department_id)) if classroom.department_id else unassigned
         row["classes"] += 1
         row["open_tasks"] += classroom.open_tasks
-    departments = list(rows.values())
+    # 没有班级的院系（班级都挪走了或名字打错）不显示，免得列表里留一堆“0 个班级”
+    departments = [row for row in rows.values() if row["classes"]]
     if unassigned["classes"]:
         departments.append(unassigned)
     return render(request, "console/departments.html", {

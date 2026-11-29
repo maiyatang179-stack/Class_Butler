@@ -30,11 +30,40 @@ def test_create_with_department_major_grade(client, admin_user, two_classes):
     assert Classroom.objects.get(short_prefix="KJ4").department == classroom.department
 
 
-def test_major_or_grade_requires_department(client, admin_user, two_classes):
+def test_grade_without_department_allowed(client, admin_user, two_classes):
+    """有的学校不分院系，只按年级管理：不填院系也能填年级、专业。"""
     client.force_login(admin_user)
-    resp = _create(client, major="会计学")
-    assert "请同时填写院系" in resp.content.decode()
+    _create(client, grade="2025级", major="会计学")
+    classroom = Classroom.objects.get(short_prefix="KJ")
+    assert classroom.department is None and classroom.grade == "2025级"
+    html = client.get(reverse("console-department", args=["none"])).content.decode()
+    assert "2025级" in html and "会计三班" in html
+
+
+def test_empty_department_hidden(client, admin_user, two_classes):
+    Department.objects.create(name="打错的学院")
+    client.force_login(admin_user)
+    assert "打错的学院" not in client.get(reverse("console-overview")).content.decode()
+
+
+def test_monitor_only_account_not_in_teacher_dropdown(client, admin_user, two_classes):
+    client.force_login(admin_user)
+    page = client.get(reverse("console-class-create")).content.decode()
+    html = page.split('<select id="class-teacher" name="teacher">')[1].split("</select>")[0]
+    assert "teacher_a" not in html, "只当过学委的账号不能选做班主任"
+    assert _create(client, teacher=str(two_classes.teacher_a.pk)).status_code == 200
     assert not Classroom.objects.filter(short_prefix="KJ").exists()
+
+
+def test_admin_back_from_notices_returns_to_department(client, admin_user, two_classes):
+    dept = Department.objects.create(name="物流学院")
+    Classroom.objects.filter(pk=two_classes.class_a.pk).update(department=dept)
+    client.force_login(admin_user)
+    html = client.get(reverse("console-notices", args=[two_classes.class_a.pk]) + "?from=classes").content.decode()
+    assert reverse("console-department", args=[str(dept.pk)]) in html and "返回院系" in html
+    client.force_login(two_classes.user_a)
+    html = client.get(reverse("console-notices", args=[two_classes.class_a.pk]) + "?from=classes").content.decode()
+    assert "返回院系" not in html, "老师仍回班级总览"
 
 
 def test_teacher_dropdown_lists_only_staff_accounts(client, admin_user, two_classes, django_user_model):

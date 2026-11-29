@@ -154,8 +154,12 @@ class TestBackMatchesNav:
             user = django_user_model.objects.get(username=username)
         client.force_login(user)
         body = client.get(url + "?from=classes").content.decode()
-        assert _back_href(body) == expected
-        assert _nav_classes_href(body) == expected, "返回箭头与班级导航应指向同一地址"
+        assert _nav_classes_href(body) == expected
+        if username == "fix12_admin":
+            # 第 19 批：管理员的班级总览分“院系 → 班级”两级，返回到这个班所在的院系页
+            assert _back_href(body) == "/classes/dept/none/"
+        else:
+            assert _back_href(body) == expected, "返回箭头与班级导航应指向同一地址"
 
     def test_student_back_matches_nav(self, two_classes, client, django_user_model):
         room = two_classes.class_a

@@ -52,12 +52,18 @@ DEPARTMENT_MAX = 64
 
 
 def teacher_candidates():
-    """可以选做班主任的账号：未停用、不是管理员、也不是学生账号。已在任意班当老师的排在前面。"""
-    users = list(
-        get_user_model().objects.filter(is_active=True, is_superuser=False, student_profile__isnull=True)
-        .order_by("username")
-    )
+    """可以选做班主任的账号：未停用、不是管理员、也不是学生账号。
+
+    只当过学委、从没当过老师的账号不列出（学委多半是学生，误选会让他拿到老师权限）；
+    已在任意班当老师的排在前面，还没有任何班级角色的新账号排在后面。
+    """
     teacher_ids = set(ClassRole.objects.filter(role=ClassRole.ROLE_TEACHER).values_list("web_user_id", flat=True))
+    monitor_only = set(ClassRole.objects.filter(role=ClassRole.ROLE_MONITOR).values_list("web_user_id", flat=True)) - teacher_ids
+    users = [
+        u for u in get_user_model().objects.filter(is_active=True, is_superuser=False, student_profile__isnull=True)
+        .order_by("username")
+        if u.pk not in monitor_only
+    ]
     users.sort(key=lambda u: (u.pk not in teacher_ids, u.username))
     for user in users:
         user.is_teacher_somewhere = user.pk in teacher_ids
@@ -75,8 +81,6 @@ def _clean_placement(department_name: str, major: str, grade: str) -> tuple[str,
         raise ClassroomFormError(f"专业名称不能超过 {MAJOR_MAX} 个字")
     if len(grade) > GRADE_MAX:
         raise ClassroomFormError(f"年级不能超过 {GRADE_MAX} 个字")
-    if (major or grade) and not department_name:
-        raise ClassroomFormError("填写了专业或年级时，请同时填写院系")
     return department_name, major, grade
 
 

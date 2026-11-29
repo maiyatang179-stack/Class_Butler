@@ -53,5 +53,9 @@ def back_context(request, classroom, default, allowed=None):
     if value == "chat" and classroom is not None:
         return chat_anchor_url(classroom), "返回群聊", "chat"
     if value == "classes":
+        # 第 19 批：管理员从院系页进来的，回到这个班所在的院系页
+        if classroom is not None and request.user.is_superuser:
+            key = str(classroom.department_id) if classroom.department_id else "none"
+            return reverse("console-department", args=[key]), "返回院系", "classes"
         return classes_home(request.user), classes_home_label(request.user), "classes"
     return default[0], default[1], value

@@ -11,5 +11,5 @@
   <p><label for="class-grade">年级</label><br>
     <input id="class-grade" name="grade" maxlength="32" list="grade-options" value="{{ values.grade }}" placeholder="例如：2025级">
     <datalist id="grade-options">{% for g in grades %}<option value="{{ g }}">{% endfor %}</datalist></p>
-  <small class="muted">填了专业或年级时，院系也要填。没填院系的班级会放在“未分院系”里。</small>
+  <small class="muted">按学校实际层级填写即可；没填院系的班级会放在“未分院系”里，同样按年级分组。</small>
 </fieldset>

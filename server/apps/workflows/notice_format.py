@@ -15,7 +15,7 @@ TITLE_MAX = 30
 
 _SPACES_RE = re.compile(r"[ \t　\xa0]{2,}")
 _MENTION_RE = re.compile(r"^@\S+(\s+|$)")
-_LEADING_SYMBOLS_RE = re.compile(r"^[^\w【《“\"(（]+")  # 行首的 ❗、🕑、⚠️ 等符号
+_LEADING_SYMBOLS_RE = re.compile(r"^[^\w【《“\"(（「『\[]+")  # 行首的 ❗、🕑、⚠️ 等符号
 _HEAD_RE = re.compile(r"^(紧急)?(重要通知|通知|公告|提醒)\s*([:：]\s*|$)")
 _GREETING_RE = re.compile(r"^(各位|亲爱的|同学们|大家好|Hi|hi|您好|你好)")
 _SENTENCE_END = "。！!；;？?"

@@ -70,6 +70,19 @@ def test_online_adjusted_keeps_real_gatherings():
     assert online_adjusted("homework", "学习通交作业", has_place=False) == "homework"
 
 
+def test_place_label_keeps_gathering(client, two_classes, frozen):
+    client.force_login(two_classes.user_a)
+    _post(client, action="thinking", value="off")
+    _post(client, action="text", text="地点：体育馆\n明天下午3点集合，扫码线上签到")
+    assert _draft(two_classes.user_a).template == "gathering"
+
+
+def test_title_keeps_corner_brackets():
+    from apps.workflows.notice_format import short_title
+
+    assert short_title("「冬季讲座」报名通知\n请大家于12月3日前报名，名额有限先到先得") == "「冬季讲座」报名通知"
+
+
 def test_location_rule_rejects_long_phrase():
     assert extract_location(ONLINE_EXAM) == ""
     assert extract_location("明天下午3点到操场集合") == "操场"

@@ -277,6 +277,17 @@ def _date_only(text: str, local_now: datetime, now: datetime) -> tuple[datetime 
     return None, False
 
 
+_PLACE_LABEL_RE = re.compile(r"(?:地点|地址|考场|集合地点|活动地点)\s*[:：]\s*([^\s，,。；;]{1,20})")
+
+
+def _place_in_text(text: str) -> bool:
+    """原文里有没有实际地点：“到X集合”式或“地点：X”式（第 17 批，判断是否线上任务用）。"""
+    if extract_location(text):
+        return True
+    match = _PLACE_LABEL_RE.search(text)
+    return bool(match and plausible_location(match.group(1)))
+
+
 def extract_location(text: str) -> str:
     """提取“到教1-222集合”式地点短语；提不出或不像实际地点（第 17 批）时返回空串。"""
     match = _LOCATION_RE.search(text)
@@ -1088,8 +1099,10 @@ def handle_text(draft: AssistantDraft, text: str, now: datetime | None = None,
             key = ai_template
         else:
             key = guess_template(multi_first_title or text)
-        has_place = bool(extract_location(text)) or any(item.get("location") for item in (ai_items or [])[:1])
-        key = online_adjusted(key, text, has_place)
+        has_place = _place_in_text(text) or any(item.get("location") for item in (ai_items or [])[:1])
+        # 多事项时只看第 1 项自己的标题，免得别的事项里的“学习通”把线下考试改掉
+        online_text = multi_first_title or text
+        key = online_adjusted(key, online_text, has_place)
         draft.template = key
         draft.save(update_fields=["template", "updated_at"])
         _say(draft, AssistantTurn.ROLE_ASSISTANT, f"看起来是「{TEMPLATES[key].label}」，按这个模板继续。")

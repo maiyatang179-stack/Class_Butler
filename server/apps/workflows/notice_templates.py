@@ -234,9 +234,9 @@ def due_at_choices(now: datetime, tz_name: str) -> list[tuple[str, datetime]]:
 
 # 第 17 批：线上完成的事（学习通考试、问卷、网课）不是“到场”类通知
 ONLINE_WORDS = ("学习通", "超星", "线上", "网上", "在线", "问卷星", "小程序", "慕课", "MOOC", "雨课堂",
-                "钉钉", "腾讯会议", "网课", "直播", "APP", "app")
+                "钉钉", "腾讯会议", "网课")
 IN_PERSON_TEMPLATES = ("gathering", "exam")
-LOCATION_MAX_CHARS = 15
+LOCATION_MAX_CHARS = 20
 
 
 def is_online(text: str) -> bool:
@@ -244,7 +244,7 @@ def is_online(text: str) -> bool:
 
 
 def plausible_location(value: str | None) -> bool:
-    """像不像一个实际地点：不超过 15 字、不是线上平台、不含句读和百分号。
+    """像不像一个实际地点：不超过 20 字、不是线上平台、不含句读和百分号。
 
     例如“J5-104报告厅”“珠海校区图书馆8楼报告厅”可以；
     “学习通上观看学习视频的进度达到70%可开始期末”不是地点。

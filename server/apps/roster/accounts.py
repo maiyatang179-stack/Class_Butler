@@ -15,7 +15,7 @@ from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, transaction
 
-from apps.roster.models import AuditEvent, ClassRole, Classroom, Membership, Student
+from apps.roster.models import AuditEvent, ClassRole, Classroom, Department, Membership, Student
 from apps.roster.services import create_classroom
 
 PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{0,7}$")
@@ -46,14 +46,64 @@ class AccountReport:
     skipped: list[tuple[str, str, str]] = field(default_factory=list)  # (学号, 姓名, 原因)
 
 
-def create_class_with_teacher(*, actor, name: str, prefix: str, teacher_username: str = "") -> Classroom:
-    """管理员新建班级；teacher_username 不为空时把这个已有账号设为本班老师。
+MAJOR_MAX = 64
+GRADE_MAX = 32
+DEPARTMENT_MAX = 64
 
+
+def teacher_candidates():
+    """可以选做班主任的账号：未停用、不是管理员、也不是学生账号。已在任意班当老师的排在前面。"""
+    users = list(
+        get_user_model().objects.filter(is_active=True, is_superuser=False, student_profile__isnull=True)
+        .order_by("username")
+    )
+    teacher_ids = set(ClassRole.objects.filter(role=ClassRole.ROLE_TEACHER).values_list("web_user_id", flat=True))
+    users.sort(key=lambda u: (u.pk not in teacher_ids, u.username))
+    for user in users:
+        user.is_teacher_somewhere = user.pk in teacher_ids
+        user.display_name = (user.get_full_name() or "").strip() or user.username
+    return users
+
+
+def _clean_placement(department_name: str, major: str, grade: str) -> tuple[str, str, str]:
+    department_name = " ".join((department_name or "").split())
+    major = " ".join((major or "").split())
+    grade = " ".join((grade or "").split())
+    if len(department_name) > DEPARTMENT_MAX:
+        raise ClassroomFormError(f"院系名称不能超过 {DEPARTMENT_MAX} 个字")
+    if len(major) > MAJOR_MAX:
+        raise ClassroomFormError(f"专业名称不能超过 {MAJOR_MAX} 个字")
+    if len(grade) > GRADE_MAX:
+        raise ClassroomFormError(f"年级不能超过 {GRADE_MAX} 个字")
+    if (major or grade) and not department_name:
+        raise ClassroomFormError("填写了专业或年级时，请同时填写院系")
+    return department_name, major, grade
+
+
+def _department_for(name: str) -> Department | None:
+    """按名称找院系（不区分大小写），没有就新建；空名称表示不归属任何院系。"""
+    if not name:
+        return None
+    found = Department.objects.filter(name__iexact=name).first()
+    if found is not None:
+        return found
+    try:
+        with transaction.atomic():
+            return Department.objects.create(name=name)
+    except IntegrityError:  # 并发时别人刚建了同名院系
+        return Department.objects.get(name__iexact=name)
+
+
+def create_class_with_teacher(*, actor, name: str, prefix: str, teacher_id: str = "",
+                              department_name: str = "", major: str = "", grade: str = "") -> Classroom:
+    """管理员新建班级。院系、专业、年级、班主任都可以不填（各校层级不同）。
+
+    院系按名称自动归并或新建；班主任从下拉框选已有的非学生、非管理员账号。
     所有校验都在建班之前做完，任何一项不通过都不会留下半个班级。
     """
     name = (name or "").strip()
     prefix = (prefix or "").strip().upper()
-    teacher_username = (teacher_username or "").strip()
+    teacher_id = (teacher_id or "").strip()
     if not name:
         raise ClassroomFormError("请填写班级名称")
     if len(name) > NAME_MAX:
@@ -62,23 +112,52 @@ def create_class_with_teacher(*, actor, name: str, prefix: str, teacher_username
         raise ClassroomFormError("通知编号前缀须以英文字母开头，只能用英文字母和数字，最多 8 位，例如 KJ、RJ2")
     if Classroom.objects.filter(short_prefix__iexact=prefix).exists():
         raise ClassroomFormError(f"编号前缀 {prefix} 已被其他班级使用，请换一个")
+    department_name, major, grade = _clean_placement(department_name, major, grade)
     teacher = None
-    if teacher_username:
-        teacher = get_user_model().objects.filter(username=teacher_username).first()
+    if teacher_id:
+        teacher = next((u for u in teacher_candidates() if str(u.pk) == teacher_id), None)
         if teacher is None:
-            raise ClassroomFormError(f"没有找到账号 {teacher_username}，请先在后台建好老师账号，或留空以后再授权")
-        if Student.objects.filter(web_user=teacher).exists():
-            raise ClassroomFormError(f"账号 {teacher_username} 是学生账号，不能设为老师")
+            raise ClassroomFormError("选择的班主任账号不可用，请重新选择")
     try:
         with transaction.atomic():
+            department = _department_for(department_name)
             classroom = create_classroom(
                 name, prefix, actor=actor.get_username(),
-                summary=f"在网站新建班级「{name}」" + (f"，老师 {teacher_username}" if teacher else ""),
+                summary=f"在网站新建班级「{name}」"
+                + (f"，院系 {department_name}" if department_name else "")
+                + (f"，老师 {teacher.username}" if teacher else ""),
             )
+            classroom.department = department
+            classroom.major = major
+            classroom.grade = grade
+            classroom.save(update_fields=["department", "major", "grade"])
             if teacher is not None:
                 ClassRole.objects.create(classroom=classroom, web_user=teacher, role=ClassRole.ROLE_TEACHER)
     except (ValueError, IntegrityError) as exc:  # 并发时前缀被抢先使用
         raise ClassroomFormError(f"编号前缀 {prefix} 已被其他班级使用，请换一个") from exc
+    return classroom
+
+
+def update_class_placement(*, actor, classroom, name: str, department_name: str = "",
+                           major: str = "", grade: str = "") -> Classroom:
+    """修改班级名称和归属（院系、专业、年级）。编号前缀不能改，免得已发通知的编号对不上。"""
+    name = (name or "").strip()
+    if not name:
+        raise ClassroomFormError("请填写班级名称")
+    if len(name) > NAME_MAX:
+        raise ClassroomFormError(f"班级名称不能超过 {NAME_MAX} 个字")
+    department_name, major, grade = _clean_placement(department_name, major, grade)
+    with transaction.atomic():
+        classroom.name = name
+        classroom.department = _department_for(department_name)
+        classroom.major = major
+        classroom.grade = grade
+        classroom.save(update_fields=["name", "department", "major", "grade"])
+        AuditEvent.objects.create(
+            actor=actor.get_username(), classroom=classroom, action="classroom.update",
+            object_ref=classroom.short_prefix,
+            summary=f"修改班级为「{name}」，院系 {department_name or '未分院系'}，专业 {major or '—'}，年级 {grade or '—'}",
+        )
     return classroom
 
 

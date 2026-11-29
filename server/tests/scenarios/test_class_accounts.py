@@ -23,7 +23,7 @@ def _create(client, **data):
 def test_admin_creates_class_with_teacher(client, admin_user, two_classes):
     client.force_login(admin_user)
     assert "新建班级" in client.get(reverse("console-overview")).content.decode()
-    resp = _create(client, name="会计三班", prefix="kj", teacher="owner_b")
+    resp = _create(client, name="会计三班", prefix="kj", teacher=str(two_classes.user_b.pk))
     classroom = Classroom.objects.get(short_prefix="KJ")
     assert resp.status_code == 302 and resp.url.endswith(f"/classes/{classroom.pk}/roster/?created=1")
     assert classroom.name == "会计三班"
@@ -40,7 +40,7 @@ def test_admin_creates_class_with_teacher(client, admin_user, two_classes):
     ({"name": "会计三班", "prefix": "1KJ"}, "英文字母开头"),
     ({"name": "会计三班", "prefix": "K-J"}, "英文字母开头"),
     ({"name": "会计三班", "prefix": "wl"}, "已被其他班级使用"),
-    ({"name": "会计三班", "prefix": "KJ", "teacher": "nobody"}, "没有找到账号 nobody"),
+    ({"name": "会计三班", "prefix": "KJ", "teacher": "999999"}, "选择的班主任账号不可用"),
 ])
 def test_create_class_validation(client, admin_user, two_classes, data, message):
     client.force_login(admin_user)
@@ -54,8 +54,8 @@ def test_student_account_cannot_be_teacher(client, admin_user, two_classes, djan
     stu = django_user_model.objects.create_user("stu_t", password="pw")
     Student.objects.create(student_no="T1", name="学生甲", web_user=stu)
     client.force_login(admin_user)
-    resp = _create(client, name="会计三班", prefix="KJ", teacher="stu_t")
-    assert "是学生账号" in resp.content.decode()
+    resp = _create(client, name="会计三班", prefix="KJ", teacher=str(stu.pk))
+    assert "选择的班主任账号不可用" in resp.content.decode()
     assert not Classroom.objects.filter(short_prefix="KJ").exists()
 
 

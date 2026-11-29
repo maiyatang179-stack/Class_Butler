@@ -1,0 +1,20 @@
+{% extends "console/base.html" %}
+{% block title %}班级 - 院系{% endblock %}
+{% block thread_head %}<h2>班级</h2><span class="section-meta">按院系管理</span>{% endblock %}{% block content %}
+{% comment %}第 19 批：管理员的第一级。故意不用 .grid > .card，避免设计稿脚本把每个班放大成大卡片。{% endcomment %}
+<div class="org-head">
+  <div><h1>院系</h1><p class="muted">共 {{ total_classes }} 个班级，{{ total_open }} 项学生待办尚未完成</p></div>
+  <p class="actions"><a class="btn" href="{% url 'console-class-create' %}">新建班级</a> <a class="btn btn-light" href="{% url 'ai-settings' %}">AI 设置</a></p>
+</div>
+<ul class="org-list" aria-label="院系列表">
+{% for d in departments %}
+  <li><a class="org-row{% if d.key == 'none' %} org-row-muted{% endif %}" href="{% url 'console-department' d.key %}">
+    <span class="org-name">{{ d.name }}</span>
+    <span class="org-meta">{{ d.classes }} 个班级</span>
+    <span class="org-meta{% if d.open_tasks %} org-warn{% endif %}">{{ d.open_tasks }} 项待办未完成</span>
+    <span class="org-go" aria-hidden="true">›</span></a></li>
+{% empty %}
+  <li class="org-empty">还没有班级。点“新建班级”开始。</li>
+{% endfor %}
+</ul>
+{% endblock %}

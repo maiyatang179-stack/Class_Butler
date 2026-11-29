@@ -12,6 +12,7 @@ from django.views.decorators.http import require_POST
 
 from apps.console import selectors
 from apps.console.campus import home
+from apps.console.class_admin import class_parent_url
 from apps.console.forms import ManualMarkForm, NoticeActionForm, RosterImportForm
 from apps.console.models import PushDevice
 from apps.console.navigation import (
@@ -95,6 +96,11 @@ def logout_view(request):
 
 @login_required
 def overview(request):
+    # 第 19 批：管理员看“院系 → 班级”两级，老师、学委仍看自己的班级卡片
+    if is_admin(request.user):
+        from apps.console.class_admin import departments_home
+
+        return departments_home(request)
     classes = selectors.list_authorized_classes(request.user)
     classes = classes.annotate(open_tasks=Count("assignment", filter=Q(
         assignment__done_at__isnull=True, assignment__revoked_at__isnull=True, assignment__notice__status="active"
@@ -122,8 +128,9 @@ def roster_page(request, class_id):
             "can_manage": can_manage_class(request.user, classroom),
             "without_account": sum(1 for m in memberships if m.student.web_user_id is None),
             "created": request.GET.get("created") == "1",
-            "back_url": classes_home(request.user),
-            "back_label": classes_home_label(request.user),
+            "is_admin": is_admin(request.user),
+            "back_url": class_parent_url(request.user, classroom) if is_admin(request.user) else classes_home(request.user),
+            "back_label": "返回院系" if is_admin(request.user) else classes_home_label(request.user),
         },
     )
 

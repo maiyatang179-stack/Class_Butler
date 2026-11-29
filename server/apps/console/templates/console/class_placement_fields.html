@@ -1,0 +1,15 @@
+{% comment %}第 19 批：院系、专业、年级三个可选字段。各校层级不同，可以只填院系，也可以都填；
+输入框带下拉提示（已有的院系、专业、近几届年级），也可以直接输入新的。{% endcomment %}
+<fieldset class="placement">
+  <legend>归属（都可以不填）</legend>
+  <p><label for="class-department">院系</label><br>
+    <input id="class-department" name="department" maxlength="64" list="department-options" value="{{ values.department }}" placeholder="例如：经济管理学院；可选已有院系，或输入新院系">
+    <datalist id="department-options">{% for d in departments %}<option value="{{ d }}">{% endfor %}</datalist></p>
+  <p><label for="class-major">专业</label><br>
+    <input id="class-major" name="major" maxlength="64" list="major-options" value="{{ values.major }}" placeholder="例如：会计学；学校不分专业就留空">
+    <datalist id="major-options">{% for m in majors %}<option value="{{ m }}">{% endfor %}</datalist></p>
+  <p><label for="class-grade">年级</label><br>
+    <input id="class-grade" name="grade" maxlength="32" list="grade-options" value="{{ values.grade }}" placeholder="例如：2025级">
+    <datalist id="grade-options">{% for g in grades %}<option value="{{ g }}">{% endfor %}</datalist></p>
+  <small class="muted">填了专业或年级时，院系也要填。没填院系的班级会放在“未分院系”里。</small>
+</fieldset>

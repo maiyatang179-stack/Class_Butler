@@ -25,7 +25,13 @@ from apps.roster.teams import create_temp_plan, random_fill
 from apps.workflows.assistant_prefs import deep_thinking_enabled
 from apps.workflows.class_actions import cancel_notice
 from apps.workflows.followups import RemindError, remind_notice
-from apps.workflows.notice_format import clip_title, is_long_text, normalize_body, short_title
+from apps.workflows.notice_format import (
+    clip_title,
+    grounded_highlights,
+    is_long_text,
+    normalize_body,
+    short_title,
+)
 from apps.workflows.notice_templates import (
     TEMPLATES,
     due_at_choices,
@@ -41,7 +47,7 @@ from apps.workflows.notice_templates import (
 from apps.workflows.publish_notice import PublishError, PublishItem, publish_notice
 from apps.workflows.revise_notice import ReviseError, revise_notice
 
-DETAILS_FIELDS = ("location", "materials", "link", "submit_method", "body")
+DETAILS_FIELDS = ("location", "materials", "link", "submit_method", "highlights", "body")
 CHAT_EDIT_REPLY = "已按你的意思修改，请核对下面的卡片。"
 
 WEEKDAY_NAMES = {"周一": 0, "周二": 1, "周三": 2, "周四": 3, "周五": 4, "周六": 5, "周日": 6, "周天": 6}
@@ -878,6 +884,10 @@ def prefetch_ai(user, text: str, now: datetime | None = None) -> list[dict]:
             "materials": item.materials or None,
             "link": item.link if item.link and item.link in text else None,
             "audience": item.audience_label if item.audience_type == "group" and item.audience_label else None,
+            "highlights": grounded_highlights(
+                item.highlights, text,
+                exclude=tuple(v for v in (item.location, item.link) if v),
+            ) or None,
         })
     return AiPrefetch(items)
 
@@ -909,7 +919,7 @@ def _merge_one_ai_item(draft: AssistantDraft, slots: dict, ai_item: dict, now: d
     if not slots.get("submit_method") and ai_item.get("submit_method"):
         slots["submit_method"] = ai_item["submit_method"]
         used = True
-    if not slots.get("location") and _needs(draft, "location") and ai_item.get("location"):
+    if not slots.get("location") and ai_item.get("location"):
         slots["location"] = ai_item["location"]
         used = True
     return _merge_extra_fields(slots, ai_item) or used
@@ -918,7 +928,7 @@ def _merge_one_ai_item(draft: AssistantDraft, slots: dict, ai_item: dict, now: d
 def _merge_extra_fields(slots: dict, ai_item: dict) -> bool:
     """第 15 批：AI 识别的材料、链接和发送小组，规则不会提取这些，缺什么补什么。"""
     used = False
-    for key in ("materials", "link", "audience"):
+    for key in ("materials", "link", "audience", "highlights"):
         if not slots.get(key) and ai_item.get(key):
             slots[key] = ai_item[key]
             used = True
@@ -946,7 +956,7 @@ def _merge_ai_fields(draft: AssistantDraft, slots: dict, ai_items: list[dict], n
         elif ai_due is not None:
             slots["due_at"] = ""
         ai_location = ai_items[0].get("location")
-        if ai_location and _needs(draft, "location"):
+        if ai_location:
             slots["location"] = ai_location
         if ai_items[0].get("remind_before") is not None:
             slots["remind_before"] = ai_items[0]["remind_before"]
@@ -981,7 +991,8 @@ def _start_next_queue_item(draft: AssistantDraft, now: datetime) -> AssistantDra
     old.save(update_fields=["queue", "asking", "updated_at"])
 
     slots = {}
-    for key in ("title", "remind_before", "submit_method", "location", "materials", "link", "audience"):
+    for key in ("title", "remind_before", "submit_method", "location", "materials", "link", "audience",
+                "highlights"):
         if entry.get(key) is not None:
             slots[key] = entry[key]
     if old.slots.get("body"):
@@ -1659,6 +1670,9 @@ def confirmation_card(draft: AssistantDraft, now: datetime | None = None) -> str
     for key, label in labels.items():
         if slots.get(key):
             lines.append(f"{label}：{slots[key]}")
+    if slots.get("highlights"):
+        lines.append("要点（摘自原文）：")
+        lines.extend(f"· {point}" for point in slots["highlights"])
     remind = slots.get("remind_before")
     if remind is not None and int(remind) and due is not None:
         effective, adjusted = effective_remind(int(remind), due, now)

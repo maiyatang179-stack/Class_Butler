@@ -24,6 +24,8 @@ class PublishItem(BaseModel):
     template: str | None = None
     materials: str | None = None
     link: str | None = None
+    # 第 16 批：长通知的其他要点（活动时间、人数、加分等），每行“标签：内容”
+    highlights: list[str] = Field(default_factory=list)  # 条数由 workflows 截到 6 行，这里不限，免得整条识别失败
 
 
 class ReviseChanges(BaseModel):

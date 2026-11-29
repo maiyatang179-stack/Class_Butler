@@ -39,6 +39,8 @@ urlpatterns = [
     path("classes/<uuid:class_id>/roster/accounts/<uuid:student_id>/reset/", class_admin.reset_password,
          name="console-reset-password"),
     path("classes/new/", class_admin.class_create, name="console-class-create"),
+    path("classes/dept/<str:key>/", class_admin.department_page, name="console-department"),
+    path("classes/<uuid:class_id>/settings/", class_admin.class_settings, name="console-class-settings"),
     path("classes/<uuid:class_id>/notices/", views.notices_list, name="console-notices"),
     path("classes/<uuid:class_id>/notices/<str:code>/", views.notice_detail, name="console-notice-detail"),
     path("classes/<uuid:class_id>/notices/<str:code>/actions/", views.notice_action, name="console-notice-action"),

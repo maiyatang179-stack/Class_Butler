@@ -1,0 +1,12 @@
+{% extends "console/base.html" %}
+{% block title %}班级设置 - {{ classroom.name }}{% endblock %}
+{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>班级设置</h2><span class="section-meta">{{ classroom.name }}</span>{% endblock %}{% block content %}
+<h1>{{ classroom.name }} · 班级设置</h1>
+{% if error %}<div class="error-box" role="alert"><strong>{{ error }}</strong></div>{% endif %}
+<form method="post" enctype="multipart/form-data" class="card class-create-form" action="{% url 'console-class-settings' classroom.id %}">{% csrf_token %}
+  <p><label for="class-name">班级名称</label><br><input id="class-name" name="name" maxlength="64" required value="{{ values.name }}"></p>
+  <p><label>通知编号前缀</label><br><strong>{{ classroom.short_prefix }}</strong> <small class="muted">（已发通知的编号用的是它，不能修改）</small></p>
+  {% include "console/class_placement_fields.html" %}
+  <p><button class="btn" type="submit">保存</button> <a class="btn btn-light" href="{{ back_url }}">取消</a></p>
+</form>
+{% endblock %}

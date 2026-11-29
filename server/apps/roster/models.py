@@ -4,6 +4,20 @@ from django.conf import settings
 from django.db import models
 
 
+class Department(models.Model):
+    """第 19 批：院系（学院/系部），班级的上一级。各校叫法不同，统一叫“院系”。"""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
 class Classroom(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=128)
@@ -11,6 +25,11 @@ class Classroom(models.Model):
     timezone = models.CharField(max_length=64, default="Asia/Shanghai")
     next_seq = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+    # 第 19 批：归属都可以不填，兼容只有“院系—班级”或“院系—专业—年级—班级”等各种学校
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.PROTECT,
+                                   related_name="classrooms", verbose_name="院系")
+    major = models.CharField(max_length=64, blank=True, default="", verbose_name="专业")
+    grade = models.CharField(max_length=32, blank=True, default="", verbose_name="年级")
 
     def __str__(self):
         return f"{self.name}({self.short_prefix})"

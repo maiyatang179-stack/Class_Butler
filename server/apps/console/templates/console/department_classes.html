@@ -1,0 +1,33 @@
+{% extends "console/base.html" %}
+{% block title %}{{ department_name }} - 班级{% endblock %}
+{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>{{ department_name }}</h2><span class="section-meta">{{ class_count }} 个班级</span>{% endblock %}{% block content %}
+<div class="org-head">
+  <div><h1>{{ department_name }}</h1><p class="muted">按年级分组；没填年级的班级排在最后。</p></div>
+  <p class="actions"><a class="btn" href="{% url 'console-class-create' %}{% if department %}?department={{ department.pk }}{% endif %}">{% if department %}在本院系新建班级{% else %}新建班级{% endif %}</a></p>
+</div>
+{% if saved %}<div class="card" role="status"><strong>班级信息已保存。</strong></div>{% endif %}
+<form method="get" class="org-filter" action="{% url 'console-department' key %}">
+  <label for="org-q">搜索班级</label> <input id="org-q" name="q" value="{{ query }}" placeholder="输入班级名称">
+  {% if majors %}<label for="org-major">专业</label>
+  <select id="org-major" name="major"><option value="">全部专业</option>{% for m in majors %}<option value="{{ m }}" {% if m == major %}selected{% endif %}>{{ m }}</option>{% endfor %}</select>{% endif %}
+  <button class="btn btn-light" type="submit">筛选</button>{% if query or major %} <a href="{% url 'console-department' key %}">清除</a>{% endif %}
+</form>
+{% for grade, classes in groups.items %}
+<section class="org-group" aria-label="{{ grade }}">
+  <h3>{{ grade }} <small class="muted">{{ classes|length }} 个班级</small></h3>
+  <ul class="org-list">
+  {% for c in classes %}
+    <li class="org-class">
+      <div class="org-class-main"><a class="org-name" href="{% url 'class-chat' c.id %}">{{ c.name }}</a>
+        {% if c.major %}<span class="tag tag-muted">{{ c.major }}</span>{% endif %}
+        <span class="org-meta">{{ c.short_prefix }}</span>
+        <span class="org-meta{% if c.open_tasks %} org-warn{% endif %}">{{ c.open_tasks }} 项待办未完成</span></div>
+      <div class="org-links"><a href="{% url 'class-chat' c.id %}">群聊</a><a href="{% url 'console-notices' c.id %}?from=classes">通知与进度</a><a href="{% url 'console-roster' c.id %}">名册</a><a href="{% url 'class-groups' c.id %}?from=classes">小组</a><a href="{% url 'console-class-settings' c.id %}">设置</a></div>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% empty %}
+<div class="card">{% if query or major %}没有符合条件的班级。{% else %}这个院系还没有班级。{% endif %}</div>
+{% endfor %}
+{% endblock %}

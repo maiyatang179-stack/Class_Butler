@@ -6,6 +6,7 @@
 {% if can_manage %}
 <p class="actions">
   <a class="btn" href="{% url 'console-roster-import' classroom.id %}">导入名册 CSV</a>
+  {% if is_admin %}<a class="btn btn-light" href="{% url 'console-class-settings' classroom.id %}">班级设置</a>{% endif %}
   {% if without_account %}
   <form method="post" enctype="multipart/form-data" class="inline" action="{% url 'console-open-accounts' classroom.id %}" id="open-accounts-form">{% csrf_token %}
     <button class="btn btn-light" type="submit">为未开通的 {{ without_account }} 位同学开通账号</button></form>

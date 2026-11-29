@@ -3,7 +3,7 @@
 {% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>{{ department_name }}</h2><span class="section-meta">{{ class_count }} 个班级</span>{% endblock %}{% block content %}
 <div class="org-head">
   <div><h1>{{ department_name }}</h1><p class="muted">按年级分组；没填年级的班级排在最后。</p></div>
-  <p class="actions"><a class="btn" href="{% url 'console-class-create' %}{% if department %}?department={{ department.pk }}{% endif %}">在本院系新建班级</a></p>
+  <p class="actions"><a class="btn" href="{% url 'console-class-create' %}{% if department %}?department={{ department.pk }}{% endif %}">{% if department %}在本院系新建班级{% else %}新建班级{% endif %}</a></p>
 </div>
 {% if saved %}<div class="card" role="status"><strong>班级信息已保存。</strong></div>{% endif %}
 <form method="get" class="org-filter" action="{% url 'console-department' key %}">

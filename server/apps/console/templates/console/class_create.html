@@ -13,7 +13,7 @@
   <p><label for="class-teacher">班主任（可选）</label><br>
     <select id="class-teacher" name="teacher">
       <option value="">暂不指定</option>
-      {% for t in teachers %}<option value="{{ t.pk }}" {% if values.teacher == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.display_name }}（{{ t.username }}）{% if t.is_teacher_somewhere %} · 已任教{% endif %}</option>{% endfor %}
+      {% for t in teachers %}<option value="{{ t.pk }}" {% if values.teacher == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.display_name }}{% if t.display_name != t.username %}（{{ t.username }}）{% endif %}{% if t.is_teacher_somewhere %} · 已任教{% endif %}</option>{% endfor %}
     </select>
     <br><small class="muted">列出的是已有的老师、学委等非学生账号；新老师请先在后台建好账号。</small></p>
   <p><button class="btn" type="submit">创建班级</button> <a class="btn btn-light" href="{{ back_url }}">取消</a></p>

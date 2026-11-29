@@ -2,10 +2,16 @@
 {% block title %}{{ classroom.name }} - 班级与名册{% endblock %}
 {% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>班级与名册</h2>{% if classroom %}<span class="section-meta">{{ classroom.name }}</span>{% endif %}{% endblock %}{% block content %}
 <h1>{{ classroom.name }} · 班级与名册</h1>
+{% if created %}<div class="card" role="status"><strong>班级已创建。</strong>下一步：导入名册，再为同学开通账号。</div>{% endif %}
 {% if can_manage %}
-<p>
+<p class="actions">
   <a class="btn" href="{% url 'console-roster-import' classroom.id %}">导入名册 CSV</a>
+  {% if without_account %}
+  <form method="post" enctype="multipart/form-data" class="inline" action="{% url 'console-open-accounts' classroom.id %}" id="open-accounts-form">{% csrf_token %}
+    <button class="btn btn-light" type="submit">为未开通的 {{ without_account }} 位同学开通账号</button></form>
+  {% endif %}
 </p>
+{% if without_account %}<p class="muted">开通时用学号作用户名，初始密码随机生成，只在结果页显示一次。</p>{% endif %}
 {% endif %}
 <div class="card">
   <h3>名册（{{ memberships|length }} 人）</h3>
@@ -14,9 +20,15 @@
     {% for m in memberships %}
     <tr>
       <td>{{ m.student.student_no }}</td><td>{{ m.student.name }}</td><td>{{ m.team_name }}</td>
-      <td>{{ m.student.web_user.username|default:"待管理员关联" }}</td>
+      <td>{{ m.student.web_user.username|default:"未开通" }}</td>
     </tr>
     {% endfor %}
   </table>
 </div>
+<script>
+(function(){
+ const form=document.getElementById('open-accounts-form');
+ if(form) form.addEventListener('submit',e=>{if(!confirm('将为未开通的同学创建网站账号，并在下一页显示一次初始密码。确定开通？'))e.preventDefault();});
+})();
+</script>
 {% endblock %}

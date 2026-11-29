@@ -1,0 +1,21 @@
+{% extends "console/base.html" %}
+{% block title %}新建班级{% endblock %}
+{% block thread_head %}<a class="back" href="{{ back_url }}" aria-label="{{ back_label }}">‹</a><h2>新建班级</h2>{% endblock %}{% block content %}
+<h1>新建班级</h1>
+{% if error %}<div class="error-box" role="alert"><strong>{{ error }}</strong></div>{% endif %}
+<form method="post" enctype="multipart/form-data" class="card class-create-form" action="{% url 'console-class-create' %}">{% csrf_token %}
+  <p><label for="class-name">班级名称</label><br>
+    <input id="class-name" name="name" maxlength="64" required value="{{ values.name }}" placeholder="例如：会计三班"></p>
+  <p><label for="class-prefix">通知编号前缀</label><br>
+    <input id="class-prefix" name="prefix" maxlength="8" required value="{{ values.prefix }}" placeholder="例如：KJ" autocapitalize="characters">
+    <br><small class="muted">本班通知编号会是 前缀-001、前缀-002…，英文字母开头，最多 8 位，不能和其他班重复。</small></p>
+  <p><label for="class-teacher">班主任账号（可选）</label><br>
+    <input id="class-teacher" name="teacher" maxlength="150" value="{{ values.teacher }}" placeholder="已有老师账号的用户名，例如 lin_laoshi">
+    <br><small class="muted">留空也可以，以后再在后台授权。</small></p>
+  <p><button class="btn" type="submit">创建班级</button> <a class="btn btn-light" href="{{ back_url }}">取消</a></p>
+</form>
+<div class="card"><h3>创建后怎么把学生加进来</h3>
+  <ol><li>在名册页点“导入名册 CSV”，表头为 <code>student_no,name,group</code>（小组可以留空）。</li>
+  <li>导入后点“为未开通的同学开通账号”，系统会用学号作用户名、生成初始密码，把账号发给同学即可登录。</li></ol>
+</div>
+{% endblock %}

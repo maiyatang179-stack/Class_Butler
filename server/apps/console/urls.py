@@ -1,6 +1,15 @@
 from django.urls import path
 
-from apps.console import ai_settings, assistant_window, campus, groups, reminders, ui_serve, views
+from apps.console import (
+    ai_settings,
+    assistant_window,
+    campus,
+    class_admin,
+    groups,
+    reminders,
+    ui_serve,
+    views,
+)
 
 urlpatterns = [
     path("ui/<str:name>", ui_serve.ui_asset, name="ui-asset"),
@@ -26,6 +35,8 @@ urlpatterns = [
     path("classes/", views.overview, name="console-overview"),
     path("classes/<uuid:class_id>/roster/", views.roster_page, name="console-roster"),
     path("classes/<uuid:class_id>/roster/import/", views.roster_import, name="console-roster-import"),
+    path("classes/<uuid:class_id>/roster/accounts/", class_admin.open_accounts, name="console-open-accounts"),
+    path("classes/new/", class_admin.class_create, name="console-class-create"),
     path("classes/<uuid:class_id>/notices/", views.notices_list, name="console-notices"),
     path("classes/<uuid:class_id>/notices/<str:code>/", views.notice_detail, name="console-notice-detail"),
     path("classes/<uuid:class_id>/notices/<str:code>/actions/", views.notice_action, name="console-notice-action"),
